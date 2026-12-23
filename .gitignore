@@ -1,0 +1,37 @@
+# Agent & IDE directories
+.agents/
+.claude/
+.cursor/
+.vscode/
+.idea/
+
+# Python virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Auto-downloaded AI weights & curated meme assets (fetched automatically by run.py)
+models/
+memes/
+memes_catalog.json
+
+# Personal calibration / few-shot pose data & user snapshots
+personal_profile.json
+snapshots/
+
+# Temporary exploration & preview artifacts
+imgflip_memes.json
+preview_sheet_*.jpg
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini

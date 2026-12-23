@@ -1,0 +1,674 @@
+"""Direction B — Indie Zine / Instant Photo Booth Renderer for Desktop GUI."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from meme_filter.detector import DetectionResult, FaceFeatures
+
+HAND_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (17, 18), (18, 19), (19, 20),
+    (0, 17),
+]
+
+POSE_CONNECTIONS = [
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+    (11, 23), (12, 24), (23, 24),
+]
+
+FONT_BOLD_CANDIDATES = [
+    "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/Library/Fonts/Arial Bold.ttf",
+]
+FONT_REG_CANDIDATES = [
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+]
+FONT_MONO_CANDIDATES = [
+    "/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Medium.ttf",
+    "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Medium.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "C:/Windows/Fonts/consola.ttf",
+    "/System/Library/Fonts/Supplemental/Courier New.ttf",
+]
+
+MODE_LABELS = {
+    "split": "Chia đôi",
+    "overlay": "Góc màn hình",
+    "takeover": "Toàn màn hình",
+}
+
+ENGINE_LABELS = {
+    "hybrid": "Kết hợp",
+    "personal": "Cá nhân",
+    "auto": "Tự động",
+}
+
+# Direction B — Indie Zine / Instant Photo Booth Palette (RGB)
+COL_PAPER = (244, 239, 226)       # #F4EFE2 warm risograph paper
+COL_DOT = (212, 206, 193)         # subtle halftone ink dot on paper
+COL_SHEET = (255, 253, 247)       # #FFFDF7 bright ivory card stock
+COL_INK = (20, 20, 20)            # #141414 bold 2px ink outline & hard shadow
+COL_MUTED = (75, 74, 69)          # #4B4A45 charcoal secondary text
+COL_COBALT = (29, 78, 216)        # #1D4ED8 risograph cobalt live & active shadow
+COL_LEMON = (250, 204, 21)        # #FACC15 highlighter yellow brand/active stamp
+COL_REC = (225, 29, 72)           # #E11D48 crimson tally / recording / preview exit
+COL_OK = (21, 128, 61)            # #15803D print green Personal ML trained
+
+
+class FontManager:
+    def __init__(self):
+        self._bold_path = next((p for p in FONT_BOLD_CANDIDATES if Path(p).exists()), None)
+        self._reg_path = next((p for p in FONT_REG_CANDIDATES if Path(p).exists()), None)
+        self._mono_path = next((p for p in FONT_MONO_CANDIDATES if Path(p).exists()), None)
+        self._cache: dict[tuple[str, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
+
+    def get(self, size: int = 15, bold: bool = False, mono: bool = False):
+        kind = "mono" if mono else ("bold" if bold else "reg")
+        key = (kind, size)
+        if key not in self._cache:
+            path = self._mono_path if mono else (self._bold_path if bold else self._reg_path)
+            if path is None:
+                path = self._reg_path
+            self._cache[key] = ImageFont.truetype(path, size) if path else ImageFont.load_default()
+        return self._cache[key]
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_w: int, max_lines: int = 2) -> list[str]:
+    words = text.split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        test = f"{cur} {w}".strip()
+        if draw.textlength(test, font=font) <= max_w:
+            cur = test
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+            if len(lines) >= max_lines - 1:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    used = sum(len(l.split()) for l in lines)
+    if used < len(words) and lines:
+        last = lines[-1]
+        while draw.textlength(last + "...", font=font) > max_w and len(last) > 4:
+            last = last[:-1].rstrip()
+        lines[-1] = last + "..."
+    return lines
+
+
+def _fit_contain_rgb(rgb: np.ndarray, tw: int, th: int, bg_rgb=COL_INK) -> np.ndarray:
+    canvas = np.full((th, tw, 3), bg_rgb, dtype=np.uint8)
+    ih, iw = rgb.shape[:2]
+    scale = min(tw / max(iw, 1), th / max(ih, 1))
+    nw, nh = max(1, int(iw * scale)), max(1, int(ih * scale))
+    resized = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    x0, y0 = (tw - nw) // 2, (th - nh) // 2
+    canvas[y0 : y0 + nh, x0 : x0 + nw] = resized
+    return canvas
+
+
+def _fit_cover_rgb(rgb: np.ndarray, tw: int, th: int) -> np.ndarray:
+    ih, iw = rgb.shape[:2]
+    scale = max(tw / max(iw, 1), th / max(ih, 1))
+    nw, nh = max(tw, int(iw * scale)), max(th, int(ih * scale))
+    resized = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    x0, y0 = (nw - tw) // 2, (nh - th) // 2
+    return resized[y0 : y0 + th, x0 : x0 + tw].copy()
+
+
+def _draw_zine_box(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    fill_rgb: tuple[int, int, int] = COL_SHEET,
+    shadow_rgb: tuple[int, int, int] = COL_INK,
+    shadow_offset: int = 5,
+    radius: int = 3,
+    outline_rgb: tuple[int, int, int] = COL_INK,
+    width: int = 2,
+):
+    x1, y1, x2, y2 = box
+    if shadow_offset > 0:
+        draw.rounded_rectangle(
+            (x1 + shadow_offset, y1 + shadow_offset, x2 + shadow_offset, y2 + shadow_offset),
+            radius=radius,
+            fill=(*shadow_rgb, 255),
+        )
+    draw.rounded_rectangle(
+        (x1, y1, x2, y2),
+        radius=radius,
+        fill=(*fill_rgb, 255),
+        outline=(*outline_rgb, 255),
+        width=width,
+    )
+
+
+def _draw_dashed_rect(
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    color=(*COL_INK, 255),
+    dash: int = 8,
+    gap: int = 6,
+    width: int = 2,
+):
+    x1, y1, x2, y2 = box
+    step = dash + gap
+    for x in range(x1, x2, step):
+        draw.line([(x, y1), (min(x + dash, x2), y1)], fill=color, width=width)
+        draw.line([(x, y2), (min(x + dash, x2), y2)], fill=color, width=width)
+    for y in range(y1, y2, step):
+        draw.line([(x1, y), (x1, min(y + dash, y2))], fill=color, width=width)
+        draw.line([(x2, y), (x2, min(y + dash, y2))], fill=color, width=width)
+
+
+def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndarray:
+    """Draw crisp zine-ink debug overlays (hands, pose, held cup) on BGR webcam frame."""
+    out = frame_bgr.copy()
+    h, w = out.shape[:2]
+    sig = result.signals
+
+    # Pose upper-body lines (bright lemon yellow in BGR = (21, 204, 250))
+    if sig.pose is not None:
+        lms = sig.pose.landmarks
+        for a, b in POSE_CONNECTIONS:
+            if a < len(lms) and b < len(lms) and lms[a][2] > 0.45 and lms[b][2] > 0.45:
+                p1 = (int(lms[a][0] * w), int(lms[a][1] * h))
+                p2 = (int(lms[b][0] * w), int(lms[b][1] * h))
+                cv2.line(out, p1, p2, (20, 20, 20), 4, cv2.LINE_AA)
+                cv2.line(out, p1, p2, (21, 204, 250), 2, cv2.LINE_AA)
+
+    # Subtle facial anchor dots
+    if sig.face is not None:
+        f: FaceFeatures = sig.face
+        for pt in (f.mouth_center, f.chin, f.left_temple, f.right_temple, f.nose):
+            cx, cy = int(pt[0] * w), int(pt[1] * h)
+            cv2.circle(out, (cx, cy), 5, (20, 20, 20), -1, cv2.LINE_AA)
+            cv2.circle(out, (cx, cy), 3, (247, 253, 255), -1, cv2.LINE_AA)
+
+    # Hand skeletons (cobalt primary & crimson secondary in BGR)
+    hand_cols = [(216, 78, 29), (72, 29, 225)]
+    for idx, hand in enumerate(sig.hands):
+        col = hand_cols[idx % 2]
+        pts = [(int(p[0] * w), int(p[1] * h)) for p in hand.landmarks]
+        for a, b in HAND_CONNECTIONS:
+            cv2.line(out, pts[a], pts[b], (20, 20, 20), 4, cv2.LINE_AA)
+            cv2.line(out, pts[a], pts[b], col, 2, cv2.LINE_AA)
+        for p in pts:
+            cv2.circle(out, p, 3, (247, 253, 255), -1, cv2.LINE_AA)
+        cv2.circle(out, pts[8], 6, (21, 204, 250), 2, cv2.LINE_AA)
+        if hand.ml_gesture and hand.ml_gesture != "None":
+            cv2.putText(
+                out,
+                f"{hand.ml_gesture} {hand.ml_gesture_score:.0%}",
+                (pts[0][0] - 18, max(24, pts[0][1] + 24)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (21, 204, 250),
+                2,
+                cv2.LINE_AA,
+            )
+
+    # YOLO11n Cup boxes (solid green if held, dashed grey if resting on desk)
+    for cup in sig.cups:
+        x1, y1, x2, y2 = int(cup.x1 * w), int(cup.y1 * h), int(cup.x2 * w), int(cup.y2 * h)
+        col = (61, 128, 21) if cup.is_held else (160, 160, 160)
+        cv2.rectangle(out, (x1, y1), (x2, y2), (20, 20, 20), 4 if cup.is_held else 2)
+        cv2.rectangle(out, (x1, y1), (x2, y2), col, 2 if cup.is_held else 1)
+        lbl = f"HELD CUP {cup.score:.0%}" if cup.is_held else f"desk cup {cup.score:.0%}"
+        cv2.putText(out, lbl, (x1, max(22, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
+
+    return out
+
+
+class MemeRenderer:
+    """Renders Direction B Indie Zine / Instant Photo Booth UI (split / overlay / takeover + 15-pose guide)."""
+
+    def __init__(self, base_dir: Path | str | None = None):
+        self.base_dir = Path(base_dir) if base_dir is not None else Path(__file__).resolve().parent.parent
+        self.catalog = json.loads((self.base_dir / "memes_catalog.json").read_text(encoding="utf-8"))
+        self.by_id = {m["id"]: m for m in self.catalog}
+        self.images: dict[str, np.ndarray] = {}
+        self._load_images()
+        self.fonts = FontManager()
+        self._paper_cache: dict[tuple[int, int], Image.Image] = {}
+        self._guide_cache: dict[tuple[int, int], Image.Image] = {}
+        self._last_meme_id: str | None = None
+        self._meme_change_time: float = 0.0
+        self._split_w, self._split_h = 1520, 780
+        self._full_w, self._full_h = 1280, 720
+
+    def _load_images(self):
+        for m in self.catalog:
+            p = self.base_dir / m["file"]
+            if p.exists():
+                im = cv2.imread(str(p))
+                if im is not None:
+                    self.images[m["id"]] = cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
+
+    def _get_halftone_paper(self, w: int, h: int) -> Image.Image:
+        key = (w, h)
+        if key not in self._paper_cache:
+            arr = np.full((h, w, 4), (*COL_PAPER, 255), dtype=np.uint8)
+            # Subtle 1px risograph halftone dots every 16px
+            arr[8::16, 8::16, :3] = COL_DOT
+            self._paper_cache[key] = Image.fromarray(arr, mode="RGBA")
+        return self._paper_cache[key].copy()
+
+    def _draw_stamp(
+        self,
+        d: ImageDraw.ImageDraw,
+        x: int,
+        y: int,
+        text: str,
+        fg_rgb=COL_INK,
+        bg_rgb=COL_SHEET,
+        shadow_offset: int = 0,
+        size: int = 12,
+        bold: bool = True,
+        mono: bool = False,
+        pad_x: int = 9,
+        pad_y: int = 4,
+    ) -> int:
+        font = self.fonts.get(size, bold=bold, mono=mono)
+        tw = int(d.textlength(text, font=font))
+        th = size + pad_y * 2 + 2
+        w = tw + pad_x * 2
+        _draw_zine_box(d, (x, y, x + w, y + th), fill_rgb=bg_rgb, shadow_offset=shadow_offset, radius=2)
+        d.text((x + pad_x, y + pad_y - 1), text, font=font, fill=(*fg_rgb, 255))
+        return x + w
+
+    def _draw_hotkey_stamp(self, d: ImageDraw.ImageDraw, x: int, y: int, key_txt: str, label_txt: str) -> int:
+        kf = self.fonts.get(12, bold=True, mono=True)
+        lf = self.fonts.get(13, bold=False)
+        kw = max(24, int(d.textlength(key_txt, font=kf)) + 12)
+        _draw_zine_box(d, (x, y, x + kw, y + 26), fill_rgb=COL_LEMON, shadow_offset=2, radius=2)
+        ktx = x + (kw - int(d.textlength(key_txt, font=kf))) // 2
+        d.text((ktx, y + 5), key_txt, font=kf, fill=(*COL_INK, 255))
+        d.text((x + kw + 8, y + 4), label_txt, font=lf, fill=(*COL_INK, 255))
+        return x + kw + 8 + int(d.textlength(label_txt, font=lf)) + 18
+
+    def _draw_debug_strip(
+        self,
+        d: ImageDraw.ImageDraw,
+        result: DetectionResult,
+        x: int,
+        y: int,
+        calibrated: bool,
+        det_mode: str,
+    ):
+        sig = result.signals
+        ml_g = ", ".join(f"{h.ml_gesture}:{h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "—"
+        chips = [
+            f"Tay: {len(sig.hands)}",
+            f"Cử chỉ: {ml_g}",
+            f"Ly: {len(sig.cups)}" + (" (cầm)" if sig.cup_is_held else ""),
+            f"Thô: {result.raw_meme_id or '—'} ({result.confidence:.0%})",
+            f"{ENGINE_LABELS.get(det_mode, det_mode)} | {'Calib' if calibrated else 'Chưa calib'}",
+        ]
+        cx = x
+        for txt in chips:
+            cx = self._draw_stamp(
+                d, cx, y, txt, fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=11, bold=True, mono=True, pad_x=7, pad_y=3
+            ) + 8
+
+    def _get_visual_guide(self, w: int, h: int) -> Image.Image:
+        key = (w, h)
+        if key in self._guide_cache:
+            return self._guide_cache[key]
+
+        ov = self._get_halftone_paper(w, h)
+        d = ImageDraw.Draw(ov)
+
+        # Header stamp
+        self._draw_stamp(d, 28, 22, "Danh mục 15 tư thế", fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=18, bold=True, pad_x=14, pad_y=5)
+        d.text((254, 30), "Chỉ nhận diện tay, cơ thể & cầm ly — bấm G để đóng", font=self.fonts.get(15, True), fill=(*COL_MUTED, 255))
+        d.line([(28, 68), (w - 28, 68)], fill=(*COL_INK, 255), width=2)
+
+        cols, rows = 5, 3
+        pad_x, pad_y = 28, 82
+        gap_x, gap_y = 16, 16
+        cw = (w - 2 * pad_x - (cols - 1) * gap_x) // cols
+        ch = (h - pad_y - 34 - (rows - 1) * gap_y) // rows
+
+        for idx, m in enumerate(self.catalog[:15]):
+            r, c = divmod(idx, cols)
+            x1 = pad_x + c * (cw + gap_x)
+            y1 = pad_y + r * (ch + gap_y)
+            x2, y2 = x1 + cw, y1 + ch
+
+            _draw_zine_box(d, (x1, y1, x2, y2), fill_rgb=COL_SHEET, shadow_offset=4, radius=3)
+
+            thumb_h = max(84, ch - 82)
+            tw, th = cw - 20, thumb_h
+            rgb = self.images.get(m["id"])
+            if rgb is not None:
+                fit = _fit_contain_rgb(rgb, tw, th, bg_rgb=COL_INK)
+                ov.paste(Image.fromarray(fit, mode="RGB").convert("RGBA"), (x1 + 10, y1 + 10))
+                d.rectangle((x1 + 10, y1 + 10, x1 + 10 + tw, y1 + 10 + th), outline=(*COL_INK, 255), width=2)
+
+            self._draw_stamp(d, x1 + 16, y1 + 16, f"#{idx + 1:02d}", fg_rgb=(255, 255, 255), bg_rgb=COL_COBALT, size=11, bold=True, mono=True, pad_x=6, pad_y=2)
+
+            ty = y1 + 16 + thumb_h
+            tf = self.fonts.get(14, True)
+            title_fit = _wrap_text(d, m["name"], tf, cw - 24, max_lines=1)
+            d.text((x1 + 12, ty), title_fit[0] if title_fit else m["name"], font=tf, fill=(*COL_INK, 255))
+            pf = self.fonts.get(12, False)
+            for li, line in enumerate(_wrap_text(d, m["pose_vi"], pf, cw - 24, max_lines=2)):
+                d.text((x1 + 12, ty + 21 + li * 16), line, font=pf, fill=(*COL_MUTED, 255))
+
+        self._guide_cache[key] = ov
+        return ov
+
+    def render(
+        self,
+        cam_bgr: np.ndarray,
+        result: DetectionResult,
+        mode: str = "split",
+        debug: bool = False,
+        show_guide: bool = False,
+        manual_meme_id: str | None = None,
+        status_toast: str = "",
+        calibrated: bool = False,
+        det_mode: str = "hybrid",
+        trained_counts: dict[str, int] | None = None,
+        train_overlay: dict | None = None,
+        banner_overlay: dict | None = None,
+    ) -> np.ndarray:
+        trained_counts = trained_counts or {}
+        cam_work = draw_debug_on_cam(cam_bgr, result) if debug else cam_bgr
+        cam_rgb = cv2.cvtColor(cam_work, cv2.COLOR_BGR2RGB)
+        cam_h, cam_w = cam_rgb.shape[:2]
+
+        shown_id = manual_meme_id or result.active_meme_id
+        if train_overlay is not None:
+            shown_id = train_overlay.get("target_id") if train_overlay.get("target_id") in self.images else None
+
+        now = time.monotonic()
+        if shown_id != self._last_meme_id:
+            self._last_meme_id = shown_id
+            self._meme_change_time = now
+        pop_t = min(1.0, (now - self._meme_change_time) / 0.16)
+        pop_scale = 0.94 + 0.06 * (1.0 - (1.0 - pop_t) ** 3)
+
+        meme_rgb = self.images.get(shown_id) if shown_id else None
+        meme_info = self.by_id.get(shown_id) if shown_id else None
+
+        if mode == "split":
+            canvas = self._get_halftone_paper(self._split_w, self._split_h)
+            d = ImageDraw.Draw(canvas)
+
+            # --- Top Zine Stamp Bar ---
+            # Yellow brand stamp with live tally dot
+            bx1, by1, bx2, by2 = 24, 14, 198, 50
+            _draw_zine_box(d, (bx1, by1, bx2, by2), fill_rgb=COL_LEMON, shadow_offset=3, radius=3)
+            dot_col = COL_REC if (shown_id or banner_overlay) else COL_SHEET
+            d.ellipse((bx1 + 12, by1 + 12, bx1 + 24, by1 + 24), fill=(*dot_col, 255), outline=(*COL_INK, 255), width=2)
+            d.text((bx1 + 32, by1 + 6), "Meme Booth", font=self.fonts.get(18, True), fill=(*COL_INK, 255))
+
+            nx = self._draw_stamp(d, 214, 18, f"{cam_w}×{cam_h} [R]", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=12, mono=True)
+            nx = self._draw_stamp(d, nx + 10, 18, f"{result.fps:2.0f} fps", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=12, mono=True)
+            self._draw_stamp(
+                d, nx + 10, 18, ENGINE_LABELS.get(det_mode, det_mode), fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=2, size=12, bold=True
+            )
+
+            cal_txt = "Đã hiệu chuẩn" if calibrated else "Chưa hiệu chuẩn (B)"
+            cal_bg = COL_OK if calibrated else COL_SHEET
+            cal_fg = (255, 255, 255) if calibrated else COL_INK
+            cw_cal = int(d.textlength(cal_txt, font=self.fonts.get(12, True))) + 20
+            self._draw_stamp(d, self._split_w - 24 - cw_cal, 18, cal_txt, fg_rgb=cal_fg, bg_rgb=cal_bg, shadow_offset=2, size=12, bold=True)
+
+            d.line([(24, 62), (self._split_w - 24, 62)], fill=(*COL_INK, 255), width=2)
+
+            # --- Left: Framed Live Camera Booth ---
+            lx1, ly1, lx2, ly2 = 24, 76, 924, 704
+            _draw_zine_box(
+                d,
+                (lx1, ly1, lx2, ly2),
+                fill_rgb=COL_SHEET,
+                shadow_rgb=COL_COBALT if shown_id else COL_INK,
+                shadow_offset=5,
+                radius=3,
+            )
+
+            nx_l = self._draw_stamp(d, lx1 + 14, ly1 + 11, "Trực tiếp", fg_rgb=(255, 255, 255), bg_rgb=COL_COBALT, size=12, bold=True, pad_x=9, pad_y=3)
+            d.text((nx_l + 10, ly1 + 14), f"{cam_w}×{cam_h}", font=self.fonts.get(12, True, mono=True), fill=(*COL_MUTED, 255))
+
+            tally_str = "Đang xem thử" if manual_meme_id else ("Đã khóa dáng" if shown_id else "Chờ tư thế")
+            tw_tag = int(d.textlength(tally_str, font=self.fonts.get(11, True, mono=True))) + 18
+            self._draw_stamp(
+                d,
+                lx2 - 14 - tw_tag,
+                ly1 + 11,
+                tally_str,
+                fg_rgb=(255, 255, 255) if shown_id else COL_INK,
+                bg_rgb=COL_REC if shown_id else COL_PAPER,
+                size=11,
+                bold=True,
+                mono=True,
+                pad_x=9,
+                pad_y=3,
+            )
+
+            # Camera cavity
+            vx1, vy1, vx2, vy2 = lx1 + 14, ly1 + 46, lx2 - 14, ly2 - 62
+            vw, vh = vx2 - vx1, vy2 - vy1
+            cam_fit = _fit_contain_rgb(cam_rgb, vw, vh, bg_rgb=COL_INK)
+            canvas.paste(Image.fromarray(cam_fit, mode="RGB").convert("RGBA"), (vx1, vy1))
+            d.rectangle((vx1, vy1, vx2, vy2), outline=(*COL_INK, 255), width=2)
+
+            # Bottom status + sharp rectangular hold meter
+            s_col = COL_REC if shown_id else COL_PAPER
+            d.ellipse((lx1 + 16, ly2 - 47, lx1 + 26, ly2 - 37), fill=(*s_col, 255), outline=(*COL_INK, 255), width=2)
+            status_line = status_toast or result.reason
+            d.text((lx1 + 36, ly2 - 51), status_line[:72], font=self.fonts.get(14, True), fill=(*COL_INK, 255))
+
+            d.rectangle((lx1 + 14, ly2 - 22, lx2 - 14, ly2 - 12), fill=(*COL_PAPER, 255), outline=(*COL_INK, 255), width=2)
+            if result.hold_progress > 0.0 and (shown_id or result.raw_meme_id):
+                pw = int((lx2 - lx1 - 32) * min(1.0, result.hold_progress))
+                if pw > 2:
+                    d.rectangle((lx1 + 16, ly2 - 20, lx1 + 16 + pw, ly2 - 14), fill=(*COL_REC, 255))
+
+            # --- Right: Instant Print Polaroid Card ---
+            rx1, ry1, rx2, ry2 = 948, 76, 1492, 704
+            rw = rx2 - rx1
+            _draw_zine_box(
+                d,
+                (rx1, ry1, rx2, ry2),
+                fill_rgb=COL_SHEET,
+                shadow_rgb=COL_COBALT if (shown_id or train_overlay) else COL_INK,
+                shadow_offset=6 if (shown_id or train_overlay) else 5,
+                radius=3,
+            )
+
+            if meme_rgb is not None and meme_info is not None:
+                if train_overlay is not None:
+                    src_txt, src_bg = "Dạy tư thế", COL_OK
+                elif manual_meme_id:
+                    src_txt, src_bg = "Xem thử", COL_REC
+                elif result.source == "personal":
+                    src_txt, src_bg = "Mô hình cá nhân", COL_OK
+                else:
+                    src_txt, src_bg = "Nhận diện tự động", COL_COBALT
+
+                nx_r = self._draw_stamp(d, rx1 + 16, ry1 + 14, src_txt, fg_rgb=(255, 255, 255), bg_rgb=src_bg, size=12, bold=True)
+                if not manual_meme_id and train_overlay is None:
+                    self._draw_stamp(d, nx_r + 8, ry1 + 14, f"{result.confidence:.0%}", fg_rgb=COL_INK, bg_rgb=COL_SHEET, size=12, mono=True)
+
+                # Instant print photo well
+                fx1, fy1, fx2, fy2 = rx1 + 16, ry1 + 52, rx2 - 16, ry2 - 102
+                fw, fh = fx2 - fx1, fy2 - fy1
+                d.rectangle((fx1, fy1, fx2, fy2), fill=(*COL_INK, 255), outline=(*COL_INK, 255), width=2)
+                mw, mh = max(60, int((fw - 16) * pop_scale)), max(60, int((fh - 16) * pop_scale))
+                m_fit = _fit_contain_rgb(meme_rgb, mw, mh, bg_rgb=COL_INK)
+                mx = fx1 + (fw - mw) // 2
+                my = fy1 + (fh - mh) // 2
+                canvas.paste(Image.fromarray(m_fit, mode="RGB").convert("RGBA"), (mx, my))
+
+                d.line([(rx1 + 16, ry2 - 88), (rx2 - 16, ry2 - 88)], fill=(*COL_INK, 255), width=2)
+                d.text((rx1 + 16, ry2 - 78), meme_info["name"], font=self.fonts.get(18, True), fill=(*COL_INK, 255))
+                cat_w = int(d.textlength(meme_info["category"], font=self.fonts.get(11, True))) + 14
+                self._draw_stamp(d, rx2 - 16 - cat_w, ry2 - 79, meme_info["category"], fg_rgb=COL_COBALT, bg_rgb=COL_PAPER, size=11, bold=True, pad_x=7, pad_y=3)
+                if train_overlay is not None:
+                    cnt = trained_counts.get(meme_info["id"], 0)
+                    d.text((rx1 + 16, ry2 - 48), f"Đã ghi: {cnt} mẫu  |  SPACE ghi 2s · [ / ] đổi · X xóa · T xong", font=self.fonts.get(13, True), fill=(*COL_OK, 255))
+                else:
+                    pf = self.fonts.get(13, False)
+                    for li, line in enumerate(_wrap_text(d, meme_info["pose_vi"], pf, rw - 32, max_lines=2)):
+                        d.text((rx1 + 16, ry2 - 48 + li * 18), line, font=pf, fill=(*COL_MUTED, 255))
+            elif train_overlay is not None and train_overlay.get("target_id") == "neutral":
+                n_cnt = trained_counts.get("neutral", 0)
+                self._draw_stamp(d, rx1 + 16, ry1 + 14, "Dạy trạng thái bình thường", fg_rgb=(255, 255, 255), bg_rgb=COL_OK, size=12, bold=True)
+                d.text((rx1 + 20, ry1 + 88), f"Trạng thái bình thường ({n_cnt} mẫu)", font=self.fonts.get(19, True), fill=(*COL_INK, 255))
+                d.text((rx1 + 20, ry1 + 126), "Ngồi bình thường, nói chuyện hoặc nhìn màn hình", font=self.fonts.get(14, False), fill=(*COL_MUTED, 255))
+                d.text((rx1 + 20, ry1 + 150), "để máy biết khi nào không được kích hoạt meme.", font=self.fonts.get(14, False), fill=(*COL_MUTED, 255))
+                d.text((rx1 + 20, ry2 - 46), "SPACE ghi 2 giây  |  [ / ] đổi meme  |  X xóa  |  T thoát", font=self.fonts.get(13, True), fill=(*COL_INK, 255))
+            else:
+                self._draw_stamp(d, rx1 + 16, ry1 + 14, "Sẵn sàng", fg_rgb=COL_INK, bg_rgb=COL_PAPER, size=12, bold=True)
+                fx1, fy1, fx2, fy2 = rx1 + 16, ry1 + 52, rx2 - 16, ry2 - 96
+                d.rectangle((fx1, fy1, fx2, fy2), fill=(*COL_PAPER, 255))
+                _draw_dashed_rect(d, (fx1, fy1, fx2, fy2))
+
+                self._draw_stamp(d, fx1 + 24, fy1 + 26, "Ảnh lấy liền", fg_rgb=COL_INK, bg_rgb=COL_LEMON, size=12, bold=True)
+                d.text((fx1 + 24, fy1 + 66), "Chưa in meme", font=self.fonts.get(20, True), fill=(*COL_INK, 255))
+                d.text((fx1 + 24, fy1 + 98), "Giơ tay, tạo dáng hoặc cầm ly lên trước cam", font=self.fonts.get(14, False), fill=(*COL_MUTED, 255))
+                d.text((fx1 + 24, fy1 + 119), "và giữ khoảng 0,3 giây để in ngay tấm meme.", font=self.fonts.get(14, False), fill=(*COL_MUTED, 255))
+
+                cues = [
+                    ("Absolute Cinema", "Giơ 2 tay cao ngang vai"),
+                    ("Thinking Monkey", "Đặt ngón trỏ chạm khóe miệng"),
+                    ("Thumbs Up Cat", "Giơ ngón cái hướng lên"),
+                    ("Peace Out", "Giơ 2 ngón chữ V"),
+                    ("Hide the Pain Harold", "Cầm ly nước lên trước cam"),
+                ]
+                cy_c = fy1 + 168
+                d.line([(fx1 + 24, cy_c - 12), (fx2 - 24, cy_c - 12)], fill=(*COL_INK, 255), width=2)
+                for title_c, desc_c in cues:
+                    d.text((fx1 + 24, cy_c), title_c, font=self.fonts.get(13, True), fill=(*COL_INK, 255))
+                    dw = int(d.textlength(desc_c, font=self.fonts.get(13, False)))
+                    d.text((fx2 - 24 - dw, cy_c), desc_c, font=self.fonts.get(13, False), fill=(*COL_MUTED, 255))
+                    cy_c += 34
+
+                d.text((rx1 + 16, ry2 - 74), "Bấm G xem danh mục ảnh 15 tư thế", font=self.fonts.get(14, True), fill=(*COL_INK, 255))
+                d.text((rx1 + 16, ry2 - 48), "Hoặc mở bản web: python3 run.py --app", font=self.fonts.get(13, False), fill=(*COL_MUTED, 255))
+
+            # --- Bottom Zine Hotkey Strip ---
+            d.line([(24, 722), (self._split_w - 24, 722)], fill=(*COL_INK, 255), width=2)
+            kx = 24
+            for k_str, desc in [
+                ("M", "Bố cục"),
+                ("R", "Độ phân giải"),
+                ("G", "15 tư thế"),
+                ("T", "Dạy 2s"),
+                ("B", "Hiệu chuẩn"),
+                ("P", "Bộ nhận diện"),
+                ("D", "Khung xương"),
+                ("S", "Chụp ảnh"),
+                ("Q", "Thoát"),
+            ]:
+                kx = self._draw_hotkey_stamp(d, kx, 736, k_str, desc)
+
+            if debug:
+                self._draw_debug_strip(d, result, vx1 + 12, vy1 + 12, calibrated, det_mode)
+
+        elif mode == "overlay":
+            canvas = Image.fromarray(_fit_cover_rgb(cam_rgb, self._full_w, self._full_h), mode="RGB").convert("RGBA")
+            d = ImageDraw.Draw(canvas)
+
+            nx_o = self._draw_stamp(d, 20, 18, "Meme Booth", fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=14, bold=True)
+            self._draw_stamp(
+                d, nx_o + 10, 18, f"{MODE_LABELS[mode]} | {cam_w}×{cam_h} | {result.fps:.0f} fps", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=3, size=13, mono=True
+            )
+
+            if meme_rgb is not None and meme_info is not None:
+                cw_card, ch_card = int(360 * pop_scale), int(340 * pop_scale)
+                cx2, cy1 = self._full_w - 24, 22
+                cx1, cy2 = cx2 - cw_card, cy1 + ch_card
+                _draw_zine_box(d, (cx1, cy1, cx2, cy2), fill_rgb=COL_SHEET, shadow_rgb=COL_COBALT, shadow_offset=6, radius=3)
+                mw, mh = cw_card - 24, ch_card - 66
+                m_fit = _fit_contain_rgb(meme_rgb, mw, mh, bg_rgb=COL_INK)
+                canvas.paste(Image.fromarray(m_fit, mode="RGB").convert("RGBA"), (cx1 + 12, cy1 + 12))
+                d.rectangle((cx1 + 12, cy1 + 12, cx1 + 12 + mw, cy1 + 12 + mh), outline=(*COL_INK, 255), width=2)
+                d.text((cx1 + 14, cy2 - 42), meme_info["name"], font=self.fonts.get(16, True), fill=(*COL_INK, 255))
+
+            self._draw_stamp(
+                d, 20, self._full_h - 46, f"{status_toast or result.reason}  |  M Bố cục · R Độ phân giải · G 15 tư thế · D Khung xương · Q Thoát",
+                fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=3, size=12, bold=True
+            )
+            if debug:
+                self._draw_debug_strip(d, result, 20, 62, calibrated, det_mode)
+
+        else:  # takeover
+            if meme_rgb is not None and meme_info is not None:
+                canvas = self._get_halftone_paper(self._full_w, self._full_h)
+                d = ImageDraw.Draw(canvas)
+                self._draw_stamp(d, 26, 16, meme_info["name"], fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=16, bold=True)
+                fx1, fy1, fx2, fy2 = 26, 58, self._full_w - 26, self._full_h - 54
+                _draw_zine_box(d, (fx1, fy1, fx2, fy2), fill_rgb=COL_INK, shadow_rgb=COL_COBALT, shadow_offset=6, radius=3)
+                m_fit = _fit_contain_rgb(meme_rgb, fx2 - fx1 - 4, fy2 - fy1 - 4, bg_rgb=COL_INK)
+                canvas.paste(Image.fromarray(m_fit, mode="RGB").convert("RGBA"), (fx1 + 2, fy1 + 2))
+
+                # Mini webcam sticker bottom-left
+                pw, ph = 284, 160
+                px1, py1 = 44, fy2 - ph - 18
+                _draw_zine_box(d, (px1 - 6, py1 - 6, px1 + pw + 6, py1 + ph + 6), fill_rgb=COL_SHEET, shadow_offset=4, radius=3)
+                pip = _fit_cover_rgb(cam_rgb, pw, ph)
+                canvas.paste(Image.fromarray(pip, mode="RGB").convert("RGBA"), (px1, py1))
+                d.rectangle((px1, py1, px1 + pw, py1 + ph), outline=(*COL_INK, 255), width=2)
+            else:
+                canvas = Image.fromarray(_fit_cover_rgb(cam_rgb, self._full_w, self._full_h), mode="RGB").convert("RGBA")
+                d = ImageDraw.Draw(canvas)
+                nx_t = self._draw_stamp(d, 20, 18, "Meme Booth", fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=14, bold=True)
+                self._draw_stamp(d, nx_t + 10, 18, f"{MODE_LABELS[mode]} | {cam_w}×{cam_h} | {result.fps:.0f} fps", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=3, size=13, mono=True)
+
+            self._draw_stamp(
+                d, 26, self._full_h - 42, f"{status_toast or result.reason}  |  M Bố cục · R Độ phân giải · G 15 tư thế · Q Thoát",
+                fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=12, bold=True
+            )
+            if debug:
+                self._draw_debug_strip(d, result, 26, 66, calibrated, det_mode)
+
+        # Calibration / 2s Recording Zine Sheet Overlay
+        if banner_overlay is not None:
+            cw_c, _ = canvas.size
+            bx1, by1, bx2, by2 = 64, 128, min(880, cw_c - 64), 232
+            is_rec = banner_overlay.get("phase") == "recording"
+            accent = COL_REC if is_rec else COL_LEMON
+            d = ImageDraw.Draw(canvas)
+            _draw_zine_box(d, (bx1, by1, bx2, by2), fill_rgb=COL_SHEET, shadow_rgb=accent, shadow_offset=6, radius=3)
+            d.ellipse((bx1 + 18, by1 + 21, bx1 + 28, by1 + 31), fill=(*accent, 255), outline=(*COL_INK, 255), width=2)
+            d.text((bx1 + 38, by1 + 15), banner_overlay.get("title", ""), font=self.fonts.get(17, True), fill=(*COL_INK, 255))
+            d.text((bx1 + 18, by1 + 48), banner_overlay.get("subtitle", ""), font=self.fonts.get(14, False), fill=(*COL_MUTED, 255))
+            prog = float(np.clip(banner_overlay.get("progress", 0.0), 0.0, 1.0))
+            d.rectangle((bx1 + 18, by2 - 22, bx2 - 18, by2 - 12), fill=(*COL_PAPER, 255), outline=(*COL_INK, 255), width=2)
+            pw = int((bx2 - bx1 - 40) * prog)
+            if pw > 2:
+                d.rectangle((bx1 + 20, by2 - 20, bx1 + 20 + pw, by2 - 14), fill=(*accent, 255))
+
+        if show_guide:
+            guide = self._get_visual_guide(*canvas.size)
+            canvas = Image.alpha_composite(canvas, guide)
+
+        return cv2.cvtColor(np.asarray(canvas.convert("RGB")), cv2.COLOR_RGB2BGR)

@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+"""Meme Booth — Real-time Computer Vision Automatic Meme Studio (15 Pose/Gesture/Cup Memes).
+
+Usage:
+    python run.py              # Default: Web Booth (auto-opens browser at http://127.0.0.1:8765)
+    python run.py --app        # Native frameless desktop app window (Chrome/Edge --app)
+    python run.py --desktop    # Desktop OpenCV Zine Photo Booth GUI window
+    python run.py --no-open    # Start Web Booth server without auto-opening browser
+    python run.py --debug      # Start with landmarks & YOLO cup overlay
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+# Prevent PyPI OpenCV Qt5 from crashing on Wayland when XWayland DISPLAY is present
+if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") and "QT_QPA_PLATFORM" not in os.environ:
+    os.environ["QT_QPA_PLATFORM"] = "xcb"
+
+import cv2
+import numpy as np
+
+from meme_filter.detector import MemeDetector
+from meme_filter.personal_model import NEUTRAL_CLASS
+from meme_filter.renderer import MemeRenderer, draw_debug_on_cam
+from meme_filter.web_server import WebStreamServer
+
+BASE_DIR = Path(__file__).resolve().parent
+MODES = ["split", "overlay", "takeover"]
+ENGINES = ["hybrid", "personal", "auto"]
+RES_PRESETS: list[tuple[int, int]] = [
+    (640, 360),
+    (640, 480),
+    (960, 540),
+    (1280, 720),
+    (1920, 1080),
+]
+
+
+def parse_resolution_str(val: str) -> tuple[int, int] | None:
+    """Parse '<w>x<h>' into clamped (width, height) or None if invalid."""
+    raw = val.strip().lower().replace("×", "x").replace("*", "x").replace(" ", "")
+    if "x" not in raw:
+        return None
+    parts = raw.split("x", 1)
+    try:
+        w = int(parts[0])
+        h = int(parts[1])
+    except ValueError:
+        return None
+    if not (160 <= w <= 3840 and 120 <= h <= 2160):
+        return None
+    return (w, h)
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="CV Automatic Meme Studio V2 Pro (15 Pose/Gesture/Cup Memes)")
+    p.add_argument("--camera", type=int, default=0, help="Webcam device index (default: 0)")
+    p.add_argument("--width", type=int, default=1280, help="Capture width (default: 1280)")
+    p.add_argument("--height", type=int, default=720, help="Capture height (default: 720)")
+    p.add_argument("--mode", choices=MODES, default="split", help="Initial display mode")
+    p.add_argument("--engine", choices=ENGINES, default="hybrid", help="Detection engine (hybrid/personal/auto)")
+    p.add_argument("--debug", action="store_true", help="Show neon landmarks, ML gestures & YOLO cup boxes")
+    p.add_argument("--calibrate", action="store_true", help="Start 2s NEUTRAL baseline calibration immediately")
+    p.add_argument("--no-mirror", action="store_true", help="Disable horizontal webcam mirror flip")
+    p.add_argument("--web", action="store_true", help="Run Meme Booth Web UI in browser (default)")
+    p.add_argument("--app", action="store_true", help="Open Meme Booth Web UI as a native frameless desktop app window")
+    p.add_argument("--desktop", action="store_true", help="Use Desktop OpenCV GUI window instead of Web UI")
+    p.add_argument("--no-open", action="store_true", help="Do not auto-open browser when starting Web UI")
+    p.add_argument("--host", default="127.0.0.1", help="Web server host (default: 127.0.0.1)")
+    p.add_argument("--port", type=int, default=8765, help="Web server port (default: 8765)")
+    return p.parse_args()
+
+
+def _fit_to_dark_window(img_bgr: np.ndarray, win_w: int, win_h: int) -> np.ndarray:
+    """Scale img_bgr cleanly into (win_w, win_h) with deep cosmic dark background (zero white bars)."""
+    if win_w < 320 or win_h < 240 or win_w > 4096 or win_h > 2560:
+        return img_bgr
+    ih, iw = img_bgr.shape[:2]
+    if abs(win_w - iw) <= 4 and abs(win_h - ih) <= 4:
+        return img_bgr
+    scale = min(win_w / iw, win_h / ih)
+    nw, nh = max(1, int(iw * scale)), max(1, int(ih * scale))
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = cv2.resize(img_bgr, (nw, nh), interpolation=interp)
+    # Match Direction B Zine paper #F4EFE2 in BGR = (226, 239, 244)
+    canvas = np.full((win_h, win_w, 3), (226, 239, 244), dtype=np.uint8)
+    x0 = (win_w - nw) // 2
+    y0 = (win_h - nh) // 2
+    canvas[y0 : y0 + nh, x0 : x0 + nw] = resized
+    return canvas
+
+
+def _launch_native_app_window(url: str):
+    """Open URL in a frameless Chromium/Chrome/Edge --app window if available, else default browser."""
+    system = platform.system()
+    candidates: list[str] = []
+    if system == "Linux":
+        candidates = ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "microsoft-edge"]
+    elif system == "Darwin":
+        candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+    elif system == "Windows":
+        candidates = ["chrome", "msedge", "brave"]
+
+    for exe in candidates:
+        path = shutil.which(exe) if not os.path.isabs(exe) else (exe if os.path.exists(exe) else None)
+        if path:
+            try:
+                subprocess.Popen(
+                    [path, f"--app={url}", "--window-size=1520,860"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+            except OSError:
+                continue
+    webbrowser.open(url)
+
+
+def open_camera(cam_index: int, width: int, height: int) -> cv2.VideoCapture:
+    system = platform.system()
+    preferred_backend = None
+    if system == "Linux":
+        preferred_backend = cv2.CAP_V4L2
+    elif system == "Windows":
+        preferred_backend = cv2.CAP_DSHOW
+    elif system == "Darwin":
+        preferred_backend = cv2.CAP_AVFOUNDATION
+
+    cap = cv2.VideoCapture(cam_index, preferred_backend) if preferred_backend is not None else cv2.VideoCapture(cam_index)
+    if not cap.isOpened():
+        cap = cv2.VideoCapture(cam_index)
+    if not cap.isOpened():
+        raise RuntimeError(
+            f"Không mở được webcam (camera index={cam_index}). "
+            "Thử kiểm tra quyền camera hoặc chạy lại với --camera 1."
+        )
+    if system in ("Linux", "Windows"):
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    actual_fps = cap.get(cv2.CAP_PROP_FPS)
+    print(f"Webcam sẵn sàng: {actual_w}x{actual_h} @ {actual_fps:.0f} FPS (yêu cầu {width}x{height})")
+    return cap
+
+
+def switch_camera_resolution(
+    cap: cv2.VideoCapture,
+    cam_index: int,
+    req_w: int,
+    req_h: int,
+    fallback_w: int,
+    fallback_h: int,
+) -> tuple[cv2.VideoCapture, int, int, bool]:
+    """Safely reopen camera at (req_w, req_h) on the capture thread; fallback if opening fails."""
+    try:
+        cap.release()
+    except Exception:
+        pass
+    time.sleep(0.06)
+    try:
+        new_cap = open_camera(cam_index, req_w, req_h)
+        # Warm up 1 frame so actual frame dimensions settle
+        ok, test_frame = new_cap.read()
+        if ok and test_frame is not None:
+            return new_cap, test_frame.shape[1], test_frame.shape[0], True
+        aw = int(new_cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or req_w
+        ah = int(new_cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or req_h
+        return new_cap, aw, ah, True
+    except RuntimeError:
+        fb_cap = open_camera(cam_index, fallback_w, fallback_h)
+        aw = int(fb_cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or fallback_w
+        ah = int(fb_cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or fallback_h
+        return fb_cap, aw, ah, False
+
+
+def main() -> int:
+    args = parse_args()
+
+    print("Đang khởi tạo CV Meme Studio V2 Pro (15 Pose/Gesture/Cup Memes)...")
+    detector = MemeDetector(models_dir=BASE_DIR / "models", detection_mode=args.engine)
+    renderer = MemeRenderer(base_dir=BASE_DIR)
+    print(
+        f"Đã nạp {len(renderer.images)}/{len(renderer.catalog)} ảnh meme | "
+        f"Calibrated={detector.personal.baseline.calibrated} | "
+        f"Personal trained={len(detector.personal.trained_meme_ids())} meme"
+    )
+
+    cap = open_camera(args.camera, args.width, args.height)
+    snapshots_dir = BASE_DIR / "snapshots"
+
+    meme_ids = [m["id"] for m in renderer.catalog]
+    train_targets = [NEUTRAL_CLASS] + meme_ids
+    name_map = {NEUTRAL_CLASS: "NEUTRAL (Bình thường)"} | {m["id"]: m["name"] for m in renderer.catalog}
+
+    cur_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width
+    cur_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height
+
+    state = {
+        "mode_idx": MODES.index(args.mode),
+        "engine_idx": ENGINES.index(args.engine),
+        "debug": args.debug,
+        "guide": False,
+        "manual_idx": -1,
+        "train_mode": False,
+        "train_idx": 1,
+        "toast": "",
+        "toast_until": 0.0,
+        "save_requested": False,
+        "job": None,
+        "cur_res": (cur_w, cur_h),
+        "pending_res": None,
+    }
+
+    def set_toast(msg: str, duration: float = 3.0):
+        state["toast"] = msg
+        state["toast_until"] = time.monotonic() + duration
+
+    def start_calibration():
+        now = time.monotonic()
+        state["job"] = {
+            "kind": "calibrate",
+            "target_id": NEUTRAL_CLASS,
+            "prep_end": now + 0.8,
+            "end_at": now + 2.8,
+            "samples": [],
+        }
+        set_toast("Chuẩn bị hiệu chuẩn trạng thái bình thường (2s)...", 3.0)
+
+    def start_recording(target_id: str):
+        now = time.monotonic()
+        state["job"] = {
+            "kind": "record",
+            "target_id": target_id,
+            "prep_end": now + 0.9,
+            "end_at": now + 2.9,
+            "samples": [],
+        }
+        set_toast(f"Chuẩn bị ghi mẫu 2s cho: {name_map.get(target_id, target_id)}", 3.2)
+
+    if args.calibrate:
+        start_calibration()
+
+    use_web = not args.desktop or args.web or args.app
+    web_server: WebStreamServer | None = None
+    if use_web:
+        def on_web_control(key: str, value: str) -> dict:
+            if key == "mode" and value in MODES:
+                state["mode_idx"] = MODES.index(value)
+                set_toast(f"Đã đổi bố cục: {value}")
+            elif key == "engine" and value in ENGINES:
+                state["engine_idx"] = ENGINES.index(value)
+                detector.detection_mode = value
+                set_toast(f"Đã chuyển Engine: {value.upper()}")
+            elif key == "cycle_engine":
+                state["engine_idx"] = (state["engine_idx"] + 1) % len(ENGINES)
+                detector.detection_mode = ENGINES[state["engine_idx"]]
+                set_toast(f"Engine: {detector.detection_mode.upper()}")
+            elif key == "calibrate":
+                start_calibration()
+            elif key == "record" and value in train_targets:
+                state["train_idx"] = train_targets.index(value)
+                state["manual_idx"] = -1
+                start_recording(value)
+            elif key == "clear_train" and value in train_targets:
+                detector.personal.clear_class(value)
+                set_toast(f"Đã xóa mẫu đã học của {name_map.get(value, value)}")
+            elif key == "preview":
+                if not value:
+                    state["manual_idx"] = -1
+                    set_toast("Đã tắt xem trước — quay lại CV tự động")
+                elif value in meme_ids:
+                    idx = meme_ids.index(value)
+                    if state["manual_idx"] == idx:
+                        state["manual_idx"] = -1
+                        set_toast("Đã tắt xem trước — quay lại CV tự động")
+                    else:
+                        state["manual_idx"] = idx
+                        set_toast(f"Đang xem trước: {name_map.get(value, value)} (bấm lại hoặc ESC để tắt)")
+            elif key == "toggle":
+                if value == "debug":
+                    state["debug"] = not state["debug"]
+                    set_toast(f"Debug Landmarks: {'BẬT' if state['debug'] else 'TẮT'}")
+                elif value == "guide":
+                    state["guide"] = not state["guide"]
+            elif key == "snapshot":
+                state["save_requested"] = True
+                set_toast("Đang lưu ảnh chụp vào snapshots/...")
+            elif key == "resolution":
+                if value == "cycle":
+                    cur = state["cur_res"]
+                    idx = (RES_PRESETS.index(cur) + 1) % len(RES_PRESETS) if cur in RES_PRESETS else 3
+                    state["pending_res"] = RES_PRESETS[idx]
+                    set_toast(f"Đang đổi độ phân giải camera sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                else:
+                    parsed = parse_resolution_str(value)
+                    if parsed is None:
+                        set_toast("Độ phân giải không hợp lệ (nhập Rộng×Cao từ 160×120 đến 3840×2160)")
+                    else:
+                        state["pending_res"] = parsed
+                        set_toast(f"Đang đổi độ phân giải camera sang {parsed[0]}×{parsed[1]}...")
+            return {
+                "mode": MODES[state["mode_idx"]],
+                "engine": detector.detection_mode,
+                "calibrated": detector.personal.baseline.calibrated,
+                "trained_count": len(detector.personal.trained_meme_ids()),
+                "debug": state["debug"],
+                "cam_w": state["cur_res"][0],
+                "cam_h": state["cur_res"][1],
+                "toast": state["toast"],
+            }
+
+        web_server = WebStreamServer(
+            args.host,
+            args.port,
+            on_web_control,
+            base_dir=BASE_DIR,
+            catalog=renderer.catalog,
+        )
+        web_server.start()
+        url = f"http://{args.host}:{args.port}"
+        if args.app:
+            print(f"\nĐang mở cửa sổ App Native (Meme Booth): {url}")
+            threading.Timer(0.35, _launch_native_app_window, args=(url,)).start()
+        else:
+            print(f"\nMeme Booth Web Studio đang chạy tại: {url}")
+            if not args.no_open:
+                print("Đang tự động mở trình duyệt... (nhấn Ctrl+C để dừng)\n")
+                threading.Timer(0.35, webbrowser.open, args=(url,)).start()
+            else:
+                print("Mở link trên trong trình duyệt. Nhấn Ctrl+C để dừng.\n")
+    else:
+        print("\nĐang mở cửa sổ Meme Booth (Desktop Zine Photo Booth UI)...")
+        print(
+            "Phím tắt:\n"
+            "  [G] Xem bảng ảnh 15 tư thế   |  [M] Đổi bố cục (Chia đôi / Góc / Toàn màn)\n"
+            "  [R] Đổi độ phân giải camera  |  [T] Tự dạy pose 2s ([ / ], SPACE, X)  |  [B] Hiệu chuẩn 2s\n"
+            "  [P] Đổi Engine  |  [D] Khung xương  |  [S] Chụp ảnh  |  [Q] Thoát\n"
+        )
+
+    window_name = "Meme Booth"
+    window_created = False
+
+    try:
+        while True:
+            pending_res = state["pending_res"]
+            if pending_res is not None:
+                state["pending_res"] = None
+                req_w, req_h = pending_res
+                prev_w, prev_h = state["cur_res"]
+                cap, actual_w, actual_h, ok_sw = switch_camera_resolution(
+                    cap, args.camera, req_w, req_h, prev_w, prev_h
+                )
+                state["cur_res"] = (actual_w, actual_h)
+                detector.reset_temporal_state()
+                if not ok_sw:
+                    set_toast(f"Không mở được {req_w}×{req_h}, giữ lại {actual_w}×{actual_h}", 3.5)
+                elif actual_w == req_w and actual_h == req_h:
+                    set_toast(f"Đã đổi camera sang {actual_w}×{actual_h}", 3.0)
+                else:
+                    set_toast(f"Camera dùng mức gần nhất: {actual_w}×{actual_h} (yêu cầu {req_w}×{req_h})", 4.0)
+
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                time.sleep(0.02)
+                continue
+
+            state["cur_res"] = (frame.shape[1], frame.shape[0])
+
+            if not args.no_mirror:
+                frame = cv2.flip(frame, 1)
+
+            now = time.monotonic()
+            result = detector.process_frame(frame, now=now)
+
+            banner_overlay = None
+            job = state["job"]
+            if job is not None:
+                target_id = job["target_id"]
+                target_label = name_map.get(target_id, target_id)
+                if now < job["prep_end"]:
+                    rem = max(0.0, job["prep_end"] - now)
+                    banner_overlay = {
+                        "phase": "prep",
+                        "title": f"CHUẨN BỊ ({rem:.1f}s) — {target_label}",
+                        "subtitle": (
+                            "Ngồi tự nhiên, không giơ tay..."
+                            if job["kind"] == "calibrate"
+                            else "Hãy vào đúng tư thế meme bạn muốn dạy!"
+                        ),
+                        "progress": 1.0 - rem / 0.9,
+                    }
+                elif now < job["end_at"]:
+                    job["samples"].append(result.signals)
+                    total_d = max(job["end_at"] - job["prep_end"], 0.1)
+                    banner_overlay = {
+                        "phase": "recording",
+                        "title": f"ĐANG GHI MẪU ({len(job['samples'])} khung hình) — {target_label}",
+                        "subtitle": (
+                            "Ngồi bình thường, nói chuyện hoặc nhìn màn hình..."
+                            if job["kind"] == "calibrate"
+                            else "Giữ nguyên dáng (hơi xoay nhẹ góc tay để học mượt hơn)!"
+                        ),
+                        "progress": (now - job["prep_end"]) / total_d,
+                    }
+                else:
+                    samples = job["samples"]
+                    if job["kind"] == "calibrate":
+                        detector.personal.set_baseline_from_frames(samples)
+                        set_toast(f"Đã lưu mẫu NEUTRAL ({len(samples)} khung hình)!", 4.0)
+                    else:
+                        cnt = detector.personal.add_recorded_batch(target_id, samples, replace=False)
+                        set_toast(f"Đã học xong '{target_label}' (tổng {cnt} mẫu)!", 4.0)
+                    state["job"] = None
+
+            toast = state["toast"] if now < state["toast_until"] else ""
+            manual_id = meme_ids[state["manual_idx"]] if 0 <= state["manual_idx"] < len(meme_ids) else None
+            train_overlay = {"target_id": train_targets[state["train_idx"]]} if state["train_mode"] else None
+            trained_counts = {k: len(v) for k, v in detector.personal.samples.items()}
+
+            if web_server is not None:
+                # Stream clean HD webcam (with optional neon debug landmarks) + 20Hz SSE state!
+                cam_out = draw_debug_on_cam(frame, result) if state["debug"] else frame
+                web_server.update_cam_frame(cam_out)
+
+                sig = result.signals
+                ml_str = ", ".join(f"{h.ml_gesture} {h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "none"
+                web_server.update_state(
+                    {
+                        "active_meme_id": result.active_meme_id,
+                        "raw_meme_id": result.raw_meme_id,
+                        "manual_meme_id": manual_id,
+                        "confidence": round(result.confidence, 3),
+                        "reason": result.reason,
+                        "source": result.source,
+                        "hold_progress": round(result.hold_progress, 3),
+                        "fps": round(result.fps, 1),
+                        "cam_w": frame.shape[1],
+                        "cam_h": frame.shape[0],
+                        "res_presets": [f"{w}x{h}" for w, h in RES_PRESETS],
+                        "hands": len(sig.hands),
+                        "ml_gestures": ml_str,
+                        "cups": len(sig.cups),
+                        "cup_held": sig.cup_is_held,
+                        "mode": MODES[state["mode_idx"]],
+                        "engine": detector.detection_mode,
+                        "debug": state["debug"],
+                        "calibrated": detector.personal.baseline.calibrated,
+                        "trained_counts": trained_counts,
+                        "job": banner_overlay,
+                        "toast": toast,
+                    }
+                )
+
+                if state["save_requested"]:
+                    snap_img = renderer.render(
+                        cam_bgr=frame,
+                        result=result,
+                        mode=MODES[state["mode_idx"]],
+                        debug=state["debug"],
+                        manual_meme_id=manual_id,
+                        calibrated=detector.personal.baseline.calibrated,
+                        det_mode=detector.detection_mode,
+                        trained_counts=trained_counts,
+                    )
+                    snapshots_dir.mkdir(parents=True, exist_ok=True)
+                    fname = snapshots_dir / f"meme_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+                    cv2.imwrite(str(fname), snap_img, [cv2.IMWRITE_JPEG_QUALITY, 94])
+                    set_toast(f"Đã lưu ảnh: snapshots/{fname.name}")
+                    state["save_requested"] = False
+            else:
+                rendered = renderer.render(
+                    cam_bgr=frame,
+                    result=result,
+                    mode=MODES[state["mode_idx"]],
+                    debug=state["debug"],
+                    show_guide=state["guide"],
+                    manual_meme_id=manual_id,
+                    status_toast=toast,
+                    calibrated=detector.personal.baseline.calibrated,
+                    det_mode=detector.detection_mode,
+                    trained_counts=trained_counts,
+                    train_overlay=train_overlay,
+                    banner_overlay=banner_overlay,
+                )
+
+                if state["save_requested"]:
+                    snapshots_dir.mkdir(parents=True, exist_ok=True)
+                    fname = snapshots_dir / f"meme_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
+                    cv2.imwrite(str(fname), rendered, [cv2.IMWRITE_JPEG_QUALITY, 94])
+                    set_toast(f"Đã lưu ảnh: snapshots/{fname.name}")
+                    state["save_requested"] = False
+
+                try:
+                    if not window_created:
+                        # WINDOW_GUI_NORMAL removes the ugly Qt5 toolbar & pixel statusbar;
+                        # WINDOW_FREERATIO removes OpenCV's white letterbox canvas on tiling WMs!
+                        flags = cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL | cv2.WINDOW_FREERATIO
+                        cv2.namedWindow(window_name, flags)
+                        cv2.resizeWindow(window_name, rendered.shape[1], rendered.shape[0])
+                        window_created = True
+                    # Dynamically fill tiled/maximized window with cosmic dark background (no white margins!)
+                    display_frame = rendered
+                    try:
+                        _, _, win_w, win_h = cv2.getWindowImageRect(window_name)
+                        if win_w > 0 and win_h > 0:
+                            display_frame = _fit_to_dark_window(rendered, win_w, win_h)
+                    except cv2.error:
+                        pass
+                    cv2.imshow(window_name, display_frame)
+                except cv2.error as e:
+                    print(
+                        f"\n[!] Không mở được cửa sổ OpenCV GUI ({e}).\n"
+                        "    Hãy chạy giao diện Web Studio đẹp nhất:\n"
+                        "    python3 run.py --web\n",
+                        file=sys.stderr,
+                    )
+                    return 2
+
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), ord("Q"), 27):
+                    break
+                elif key in (ord("b"), ord("B")):
+                    start_calibration()
+                elif key in (ord("t"), ord("T")):
+                    state["train_mode"] = not state["train_mode"]
+                    state["manual_idx"] = -1
+                    if state["train_mode"]:
+                        state["mode_idx"] = 0
+                        set_toast("BẬT dạy Pose Cá Nhân: [ / ] chọn, SPACE ghi 2s, X xóa, T thoát", 4.5)
+                    else:
+                        set_toast("Đã quay lại chế độ chạy CV Filter!")
+                elif key in (ord("p"), ord("P")):
+                    state["engine_idx"] = (state["engine_idx"] + 1) % len(ENGINES)
+                    detector.detection_mode = ENGINES[state["engine_idx"]]
+                    set_toast(f"Engine: {detector.detection_mode.upper()}")
+                elif key == ord(" ") and state["train_mode"] and state["job"] is None:
+                    start_recording(train_targets[state["train_idx"]])
+                elif key in (ord("x"), ord("X")) and state["train_mode"]:
+                    tid = train_targets[state["train_idx"]]
+                    detector.personal.clear_class(tid)
+                    set_toast(f"Đã xóa mẫu của '{name_map.get(tid, tid)}'")
+                elif key in (ord("n"), ord("N")) and state["train_mode"]:
+                    state["train_idx"] = 0
+                    set_toast("Đã chọn NEUTRAL — bấm SPACE ghi 2s")
+                elif key in (ord("m"), ord("M")):
+                    state["mode_idx"] = (state["mode_idx"] + 1) % len(MODES)
+                    set_toast(f"Bố cục: {MODES[state['mode_idx']]}")
+                elif key in (ord("r"), ord("R")):
+                    cur = state["cur_res"]
+                    idx = (RES_PRESETS.index(cur) + 1) % len(RES_PRESETS) if cur in RES_PRESETS else 3
+                    state["pending_res"] = RES_PRESETS[idx]
+                    set_toast(f"Đang đổi camera sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                elif key in (ord("d"), ord("D")):
+                    state["debug"] = not state["debug"]
+                    set_toast(f"Debug: {'BẬT' if state['debug'] else 'TẮT'}")
+                elif key in (ord("g"), ord("G")):
+                    state["guide"] = not state["guide"]
+                elif key in (ord("s"), ord("S")):
+                    state["save_requested"] = True
+                elif key == ord("]"):
+                    if state["train_mode"]:
+                        state["train_idx"] = (state["train_idx"] + 1) % len(train_targets)
+                    else:
+                        state["manual_idx"] = (state["manual_idx"] + 1) % len(meme_ids)
+                        set_toast(f"Xem trước ({state['manual_idx'] + 1}/{len(meme_ids)}) — bấm 0 về Auto CV")
+                elif key == ord("["):
+                    if state["train_mode"]:
+                        state["train_idx"] = (state["train_idx"] - 1) % len(train_targets)
+                    else:
+                        state["manual_idx"] = (state["manual_idx"] - 1) % len(meme_ids)
+                        set_toast(f"Xem trước ({state['manual_idx'] + 1}/{len(meme_ids)}) — bấm 0 về Auto CV")
+                elif key == ord("0"):
+                    state["manual_idx"] = -1
+                    state["train_mode"] = False
+                    set_toast("Đã quay lại chế độ nhận diện CV tự động")
+
+                if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
+                    break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if web_server is not None:
+            web_server.stop()
+        cap.release()
+        detector.close()
+        if web_server is None:
+            try:
+                cv2.destroyAllWindows()
+            except cv2.error:
+                pass
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
