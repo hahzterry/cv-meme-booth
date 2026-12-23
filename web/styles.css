@@ -135,18 +135,12 @@ button, input, select {
 }
 
 .zine-select {
-  -webkit-appearance: none;
-  appearance: none;
   background-color: var(--sheet);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23141414' d='M2 4l4 5 4-5z'/%3E%3C/svg%3E");
-  background-position: right 9px center;
-  background-size: 10px 10px;
-  background-repeat: no-repeat;
   color: var(--ink);
   border: 2px solid var(--ink);
   box-shadow: 2px 2px 0 var(--ink);
   border-radius: 3px;
-  padding: 4px 26px 4px 9px;
+  padding: 4px 8px 4px 9px;
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 700;

@@ -2,6 +2,16 @@
 
 Ứng dụng **Computer Vision** thời gian thực tự động nhận diện tư thế tay, cơ thể và vật thể đang cầm qua webcam để hiển thị meme tương ứng theo phong cách **Indie Zine / Instant Photo Booth**.
 
+![Meme Booth Web Studio — Chế độ Chia đôi nhận diện tự động](docs/screenshots/web-booth.png)
+
+## Ảnh demo
+
+### Danh mục 15 tư thế (không kích nhầm khi nói chuyện)
+![Bảng 15 tư thế Meme Booth](docs/screenshots/pose-guide-15.jpg)
+
+### Chế độ Góc màn hình (PiP) & Khung xương Debug (MediaPipe + YOLO11n)
+![Chế độ Góc màn hình và Khung xương Debug](docs/screenshots/pip-debug.jpg)
+
 ## Tính năng nổi bật
 
 - **15 meme chọn lọc có độ chính xác cao** (chỉ kích hoạt bằng cử chỉ tay, tay + điểm neo khuôn mặt, dáng cơ thể hoặc cầm ly — loại bỏ hoàn toàn các meme chỉ dựa vào biểu cảm mặt dễ báo nhầm khi nói chuyện):
@@ -27,20 +37,20 @@ Các script khởi chạy sẽ **tự động cài đặt môi trường Python 
 ### Các tùy chọn dòng lệnh
 
 ```bash
-python3 run.py                      # Mặc định: mở Web Booth trên trình duyệt
-python3 run.py --app                # Mở cửa sổ App riêng không viền (Chrome/Edge)
-python3 run.py --desktop            # Mở cửa sổ Desktop OpenCV
-python3 run.py --no-open            # Chạy server Web không tự mở trình duyệt
+python3 run.py                             # Mặc định: mở Web Booth trên trình duyệt
+python3 run.py --app                       # Mở cửa sổ App riêng không viền (Chrome/Edge)
+python3 run.py --desktop                   # Mở cửa sổ Desktop OpenCV
+python3 run.py --no-open                   # Chạy server Web không tự mở trình duyệt
 python3 run.py --width 1920 --height 1080  # Chỉ định độ phân giải webcam khởi đầu
-python3 run.py --debug              # Hiện khung xương, cử chỉ ML và khung YOLO
-python3 run.py --setup-only         # Chỉ cài đặt dependencies, model & ảnh meme
+python3 run.py --debug                     # Hiện khung xương, cử chỉ ML và khung YOLO
+python3 run.py --setup-only                # Chỉ cài đặt dependencies, model & ảnh meme
 ```
 
 ## Kiểm thử
 
 ```bash
 python3 run.py --setup-only
-.venv/bin/python tests/test_detector.py   # Linux/macOS
+.venv/bin/python tests/test_detector.py          # Linux/macOS
 .venv\Scripts\python.exe tests/test_detector.py  # Windows
 ```
 
