@@ -651,9 +651,36 @@ def detect_linux_distro_plan(
     id_like = info.get("ID_LIKE", "").lower().split()
     tokens = {distro_id, *id_like}
     pretty_name = info.get("PRETTY_NAME") or info.get("NAME") or "Linux"
-    short_name = pretty_name.split(" (")[0].strip()
-    if len(short_name) > 22:
-        short_name = (info.get("NAME") or distro_id.title() or "Linux")[:22]
+    _CLEAN_DISTRO_NAMES = {
+        "cachyos": "CachyOS",
+        "arch": "Arch Linux",
+        "endeavouros": "EndeavourOS",
+        "manjaro": "Manjaro",
+        "garuda": "Garuda",
+        "ubuntu": "Ubuntu",
+        "debian": "Debian",
+        "linuxmint": "Linux Mint",
+        "pop": "Pop!_OS",
+        "elementary": "elementary OS",
+        "kali": "Kali Linux",
+        "zorin": "Zorin OS",
+        "fedora": "Fedora",
+        "nobara": "Nobara",
+        "rhel": "RHEL",
+        "centos": "CentOS",
+        "rocky": "Rocky Linux",
+        "almalinux": "AlmaLinux",
+        "ol": "Oracle Linux",
+        "opensuse-tumbleweed": "openSUSE",
+        "opensuse-leap": "openSUSE",
+        "opensuse": "openSUSE",
+        "void": "Void Linux",
+        "alpine": "Alpine",
+    }
+    short_name = _CLEAN_DISTRO_NAMES.get(distro_id)
+    if not short_name:
+        raw_nm = (info.get("NAME") or pretty_name).split(" (")[0].strip()
+        short_name = raw_nm if len(raw_nm) <= 16 else (distro_id.title() or "Linux")
 
     kver = kernel_release if kernel_release is not None else platform.release()
     machine = (arch if arch is not None else platform.machine()).lower()
