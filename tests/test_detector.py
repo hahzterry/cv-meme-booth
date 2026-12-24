@@ -450,20 +450,28 @@ def run_unit_tests():
     decoded_qr, _, _ = cv2.QRCodeDetector().detectAndDecode(qimg)
     assert decoded_qr == qr_url, f"QR decode mismatch: {decoded_qr!r} != {qr_url!r}"
 
-    # 6b. Local cameras, Multi-Distro Linux Detector & Android USB status
-    from meme_filter.camera_sources import detect_linux_distro_plan
+    # 6b. Local cameras, Multi-Distro Linux Detector (Arch/CachyOS/Manjaro, Ubuntu/Debian, Fedora, RHEL/Rocky, openSUSE, Void, Alpine)
+    from meme_filter.camera_sources import _parse_scrcpy_version, detect_linux_distro_plan
     cams = list_local_cameras()
     assert isinstance(cams, list)
     usb_st = AndroidUsbCamManager().status()
     assert "supported_os" in usb_st and "hints" in usb_st and "distro" in usb_st
+    assert _parse_scrcpy_version("scrcpy 1.25 <https://github.com/Genymobile/scrcpy>") == (1, 25)
+    assert _parse_scrcpy_version("scrcpy 3.1 <https://github.com/Genymobile/scrcpy>") == (3, 1)
 
     no_which = lambda _name: None
     p_cachy = detect_linux_distro_plan('ID=cachyos\nID_LIKE=arch\nPRETTY_NAME="CachyOS"', which_fn=no_which, kernel_release="7.4.0-2-cachyos", headers_exist=False)
     assert p_cachy["family"] == "arch" and p_cachy["pkg_manager"] == "pacman" and "linux-cachyos-headers" in p_cachy["packages"]
-    p_ubu = detect_linux_distro_plan('ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04.1 LTS"', which_fn=no_which, kernel_release="6.8.0-45-generic", headers_exist=False)
-    assert p_ubu["family"] == "debian" and p_ubu["pkg_manager"] == "apt-get" and "linux-headers-6.8.0-45-generic" in p_ubu["packages"]
+    p_manj = detect_linux_distro_plan('ID=manjaro\nID_LIKE=arch\nPRETTY_NAME="Manjaro Linux"', which_fn=no_which, kernel_release="6.12.4-1-MANJARO", headers_exist=False)
+    assert p_manj["family"] == "arch" and "linux612-headers" in p_manj["packages"]
+    p_ubu = detect_linux_distro_plan('ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04.1 LTS"', which_fn=no_which, kernel_release="6.8.0-45-generic", headers_exist=False, arch="x86_64")
+    assert p_ubu["family"] == "debian" and p_ubu["pkg_manager"] == "apt-get" and "linux-headers-6.8.0-45-generic" in p_ubu["packages"] and "Genymobile/scrcpy" in p_ubu["root_install_cmd"]
+    p_deb = detect_linux_distro_plan('ID=debian\nPRETTY_NAME="Debian GNU/Linux 12 (bookworm)"', which_fn=no_which, kernel_release="6.1.0-28-amd64", headers_exist=True, arch="x86_64")
+    assert p_deb["family"] == "debian" and "Genymobile/scrcpy" in p_deb["root_install_cmd"]
     p_fed = detect_linux_distro_plan('ID=fedora\nPRETTY_NAME="Fedora Linux 41"', which_fn=no_which, kernel_release="6.11.0", headers_exist=False)
-    assert p_fed["family"] == "fedora" and p_fed["pkg_manager"] == "dnf" and "kernel-devel" in p_fed["packages"]
+    assert p_fed["family"] == "fedora" and p_fed["pkg_manager"] == "dnf" and "zeno/scrcpy" in p_fed["root_install_cmd"] and "rpmfusion-free-release" in p_fed["root_install_cmd"] and "kernel-devel" in p_fed["packages"]
+    p_rhel = detect_linux_distro_plan('ID="rocky"\nID_LIKE="rhel centos fedora"\nPRETTY_NAME="Rocky Linux 9.5"', which_fn=no_which, kernel_release="5.14.0", headers_exist=True, arch="x86_64")
+    assert p_rhel["family"] == "rhel" and "epel-release" in p_rhel["root_install_cmd"] and "/free/el/rpmfusion-free-release" in p_rhel["root_install_cmd"] and "Genymobile/scrcpy" in p_rhel["root_install_cmd"]
     p_suse = detect_linux_distro_plan('ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"', which_fn=no_which, headers_exist=True)
     assert p_suse["family"] == "suse" and p_suse["pkg_manager"] == "zypper"
     p_void = detect_linux_distro_plan('ID=void\nPRETTY_NAME="Void Linux"', which_fn=no_which, headers_exist=True)

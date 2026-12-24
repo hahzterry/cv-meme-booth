@@ -581,6 +581,27 @@ _MODPROBE_LOOPBACK_CMD = (
     'modprobe v4l2loopback devices=1 video_nr=10 card_label="Android USB Cam" exclusive_caps=1'
 )
 
+# Official Genymobile/scrcpy static Linux x86_64 installer (needed on Ubuntu 22.04/24.04, Debian 12 & RHEL
+# where repo scrcpy is missing or <2.2 and lacks `--video-source=camera`).
+_SCRCPY_PREBUILT_INSTALL_CMD = (
+    "python3 -c \""
+    "import json,os,shutil,tarfile,tempfile,urllib.request;"
+    "rel=json.loads(urllib.request.urlopen('https://api.github.com/repos/Genymobile/scrcpy/releases/latest',timeout=20).read());"
+    "a=next(x for x in rel['assets'] if 'linux-x86_64' in x['name'] and x['name'].endswith('.tar.gz'));"
+    "d=tempfile.mkdtemp();"
+    "p=os.path.join(d,a['name']);"
+    "urllib.request.urlretrieve(a['browser_download_url'],p);"
+    "tarfile.open(p,'r:gz').extractall(d);"
+    "src=next(os.path.join(d,x) for x in os.listdir(d) if x.startswith('scrcpy-linux'));"
+    "dst='/usr/local/lib/scrcpy';"
+    "shutil.rmtree(dst,ignore_errors=True);"
+    "shutil.copytree(src,dst);"
+    "os.path.exists('/usr/local/bin/scrcpy') and os.remove('/usr/local/bin/scrcpy');"
+    "os.symlink(os.path.join(dst,'scrcpy'),'/usr/local/bin/scrcpy');"
+    "shutil.rmtree(d,ignore_errors=True)"
+    "\""
+)
+
 
 def _parse_os_release(text: str) -> dict[str, str]:
     data: dict[str, str] = {}
@@ -593,14 +614,29 @@ def _parse_os_release(text: str) -> dict[str, str]:
     return data
 
 
+def _parse_scrcpy_version(output: str) -> tuple[int, int] | None:
+    """Parse `scrcpy X.Y[.Z]` from `scrcpy --version` output."""
+    for line in output.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[0].lower() == "scrcpy":
+            nums = parts[1].lstrip("v").split(".")
+            try:
+                return int(nums[0]), int(nums[1]) if len(nums) > 1 else 0
+            except ValueError:
+                return None
+    return None
+
+
 def detect_linux_distro_plan(
     os_release_text: str | None = None,
     which_fn: Callable[[str], str | None] | None = None,
     kernel_release: str | None = None,
     headers_exist: bool | None = None,
+    arch: str | None = None,
 ) -> dict[str, Any]:
     """Detect the active Linux distribution & package manager and build the exact Mode C install plan
-    for `scrcpy`, `adb`, and `v4l2loopback` (including matching kernel headers when missing).
+    for `scrcpy >= 2.2`, `adb`, and `v4l2loopback` (handling Arch/Manjaro/CachyOS, Ubuntu/Debian
+    outdated apt scrcpy, Fedora RPM Fusion + COPR, RHEL/Rocky/Alma EPEL + RPM Fusion, openSUSE, Void, Alpine).
     """
     which = which_fn or shutil.which
     if os_release_text is None:
@@ -620,11 +656,18 @@ def detect_linux_distro_plan(
         short_name = (info.get("NAME") or distro_id.title() or "Linux")[:22]
 
     kver = kernel_release if kernel_release is not None else platform.release()
+    machine = (arch if arch is not None else platform.machine()).lower()
+    is_x86_64 = machine in ("x86_64", "amd64")
     if headers_exist is None:
         headers_exist = Path(f"/lib/modules/{kver}/build").exists() if kver else True
 
     def _arch_headers_pkg(kv: str) -> str:
         low = kv.lower()
+        if "manjaro" in low:
+            # Manjaro uses versioned headers packages like `linux612-headers` for `6.12.x-MANJARO`
+            parts = kv.split(".")
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                return f"linux{parts[0]}{parts[1]}-headers"
         for flavor in ("cachyos", "zen", "lts", "hardened", "xanmod"):
             if flavor in low:
                 return f"linux-{flavor}-headers"
@@ -648,24 +691,59 @@ def detect_linux_distro_plan(
     elif (tokens & {"ubuntu", "debian", "linuxmint", "pop", "elementary", "kali", "raspbian", "zorin"}) or which("apt-get"):
         family = "debian"
         pkg_mgr = "apt-get"
-        pkgs = ["scrcpy", "adb", "v4l2loopback-dkms", "v4l2loopback-utils"]
+        # Ubuntu 22.04/24.04 & Debian 12 ship outdated scrcpy (<2.2) in apt without `--video-source=camera`!
+        # Install adb + v4l2loopback via apt, and fetch official prebuilt scrcpy (>=2.2) on x86_64.
+        pkgs = ["adb", "v4l2loopback-dkms", "v4l2loopback-utils"]
         if not headers_exist and kver:
             pkgs.append(f"linux-headers-{kver}")
+        if not is_x86_64:
+            pkgs.insert(0, "scrcpy")
         pkg_str = " ".join(pkgs)
-        root_cmd = (
+        apt_part = (
             f"DEBIAN_FRONTEND=noninteractive apt-get update && "
             f"DEBIAN_FRONTEND=noninteractive apt-get install -y {pkg_str}"
         )
-        display_cmd = f"sudo apt update && sudo apt install -y {pkg_str}"
-    elif (tokens & {"fedora", "nobara", "rhel", "centos", "rocky", "almalinux"}) or which("dnf"):
+        if is_x86_64:
+            root_cmd = f"{apt_part} && {_SCRCPY_PREBUILT_INSTALL_CMD}"
+            display_cmd = f"sudo apt update && sudo apt install -y {pkg_str} (+ tải scrcpy mới từ GitHub)"
+        else:
+            root_cmd = apt_part
+            display_cmd = f"sudo apt update && sudo apt install -y {pkg_str}"
+    elif (distro_id in {"fedora", "nobara"}) or ("fedora" in tokens and not (tokens & {"rhel", "centos", "rocky", "almalinux", "ol"})):
         family = "fedora"
         pkg_mgr = "dnf"
-        pkgs = ["android-tools", "scrcpy", "v4l2loopback"]
+        # Base Fedora repos do not include `v4l2loopback` (RPM Fusion Free) or `scrcpy` (COPR zeno/scrcpy)
+        pkgs = ["android-tools", "scrcpy", "akmod-v4l2loopback", "v4l2loopback"]
         if not headers_exist:
             pkgs.append("kernel-devel")
         pkg_str = " ".join(pkgs)
-        root_cmd = f"dnf install -y {pkg_str}"
-        display_cmd = f"sudo dnf install -y {pkg_str}"
+        rpmfusion = (
+            "dnf install -y "
+            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm || true"
+        )
+        copr = "dnf copr enable -y zeno/scrcpy"
+        akmod_build = "(command -v akmods >/dev/null 2>&1 && akmods --force || true)"
+        root_cmd = f"({rpmfusion}) && {copr} && dnf install -y {pkg_str} && {akmod_build}"
+        display_cmd = f"sudo dnf copr enable -y zeno/scrcpy && sudo dnf install -y {pkg_str} (kèm RPM Fusion Free)"
+    elif (tokens & {"rhel", "centos", "rocky", "almalinux", "ol"}) or which("dnf"):
+        family = "rhel"
+        pkg_mgr = "dnf"
+        # RHEL / Rocky / AlmaLinux need EPEL + RPM Fusion Free EL for v4l2loopback, plus prebuilt scrcpy
+        pkgs = ["android-tools", "akmod-v4l2loopback", "v4l2loopback"]
+        if not headers_exist:
+            pkgs.append("kernel-devel")
+        pkg_str = " ".join(pkgs)
+        epel_rpmf = (
+            "dnf install -y epel-release && "
+            "(dnf install -y https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm || true)"
+        )
+        akmod_build = "(command -v akmods >/dev/null 2>&1 && akmods --force || true)"
+        if is_x86_64:
+            root_cmd = f"{epel_rpmf} && dnf install -y {pkg_str} && {akmod_build} && {_SCRCPY_PREBUILT_INSTALL_CMD}"
+            display_cmd = f"sudo dnf install -y epel-release + RPM Fusion EL + {pkg_str} (+ tải scrcpy mới)"
+        else:
+            root_cmd = f"{epel_rpmf} && dnf install -y {pkg_str} && {akmod_build}"
+            display_cmd = f"sudo dnf install -y epel-release + RPM Fusion EL + {pkg_str}"
     elif (tokens & {"opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "sles"}) or which("zypper"):
         family = "suse"
         pkg_mgr = "zypper"
@@ -738,6 +816,28 @@ class AndroidUsbCamManager:
             detect_linux_distro_plan() if platform.system() == "Linux" else {"name": platform.system(), "supported": False}
         )
 
+    def _find_scrcpy(self) -> tuple[str | None, tuple[int, int] | None]:
+        """Prefer /usr/local/bin/scrcpy (prebuilt >=2.2) over potentially outdated system apt scrcpy."""
+        candidates = ["/usr/local/bin/scrcpy"]
+        sys_bin = shutil.which("scrcpy")
+        if sys_bin and sys_bin not in candidates:
+            candidates.append(sys_bin)
+        best_path: str | None = None
+        best_ver: tuple[int, int] | None = None
+        for path in candidates:
+            if not path or not Path(path).exists():
+                continue
+            try:
+                res = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=3)
+                ver = _parse_scrcpy_version((res.stdout or "") + "\n" + (res.stderr or ""))
+            except Exception:
+                ver = None
+            if ver is not None and ver >= (2, 2):
+                return path, ver
+            if best_path is None:
+                best_path, best_ver = path, ver
+        return best_path, best_ver
+
     def _has_loopback_module(self) -> bool:
         if platform.system() != "Linux":
             return False
@@ -792,7 +892,9 @@ class AndroidUsbCamManager:
         is_linux = platform.system() == "Linux"
         plan = self._distro_plan
         has_adb = bool(shutil.which("adb")) if is_linux else False
-        has_scrcpy = bool(shutil.which("scrcpy")) if is_linux else False
+        scrcpy_bin, scrcpy_ver = self._find_scrcpy() if is_linux else (None, None)
+        scrcpy_too_old = bool(scrcpy_bin and scrcpy_ver is not None and scrcpy_ver < (2, 2))
+        has_scrcpy = bool(scrcpy_bin) and not scrcpy_too_old
         sinks = self._find_loopback_sinks() if is_linux else []
         has_loopback_mod = bool(sinks) or (self._has_loopback_module() if is_linux else False)
         adb_devs = self._adb_devices() if has_adb else []
@@ -805,11 +907,15 @@ class AndroidUsbCamManager:
         if not is_linux:
             missing_hints.append("Chế độ USB scrcpy hiện chỉ hỗ trợ Linux.")
         else:
+            if scrcpy_too_old and scrcpy_ver is not None:
+                missing_hints.append(
+                    f"scrcpy v{scrcpy_ver[0]}.{scrcpy_ver[1]} trong repo bị cũ (cần >= 2.2 cho camera) — bấm Cài gói để tự nâng cấp!"
+                )
             if needs_install:
                 if plan.get("display_install_cmd"):
                     missing_hints.append(f"Cài gói ({plan['name']}): {plan['display_install_cmd']}")
                 else:
-                    missing_hints.append("Cài gói thủ công: scrcpy, android-tools/adb, v4l2loopback-dkms")
+                    missing_hints.append("Cài gói thủ công: scrcpy (>=2.2), android-tools/adb, v4l2loopback-dkms")
             if needs_modprobe:
                 missing_hints.append(f"Nạp cam ảo: sudo {_MODPROBE_LOOPBACK_CMD}")
             if has_adb and not adb_devs:
@@ -1001,8 +1107,9 @@ class AndroidUsbCamManager:
         sink_idx = int(sink["index"])
         face_arg = "back" if facing == "back" else "front"
 
+        scrcpy_bin, _ = self._find_scrcpy()
         cmd = [
-            shutil.which("scrcpy") or "scrcpy",
+            scrcpy_bin or shutil.which("scrcpy") or "scrcpy",
             "--video-source=camera",
             f"--camera-facing={face_arg}",
             f"--camera-size={size}",
