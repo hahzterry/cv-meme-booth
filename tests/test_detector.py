@@ -22,7 +22,9 @@ from meme_filter.detector import (  # noqa: E402
     FrameSignals,
     HandFeatures,
     MemeDetector,
+    MemeSmoother,
     PoseFeatures,
+    SixSevenMotionTracker,
     SpeechMotionTracker,
     classify_meme,
     extract_hand_features,
@@ -330,7 +332,60 @@ def run_unit_tests():
     got_fs, _, _, _ = classify_meme(FrameSignals(face=face_16_9, hands=[h_foreshort], aspect_ratio=16.0 / 9.0), baseline=base)
     assert got_fs == "leo_pointing", f"Foreshortened pointing straight at camera expected leo_pointing, got {got_fs}"
 
-    print("[PASS] Anti-false-positive & 3D Hand-vs-Face / Pointing-vs-Fist guards verified!")
+    # Guard 4d: Upgraded 6-7 Motion Tracker (cupped palms-up, Pose blur fallback, instant smoother, anti-false-positive!)
+    # (i) Cupped/relaxed palms-up (is_open_palm=False) with 1-hand motion blur mid-pump -> fast lock via MemeSmoother!
+    t67 = SixSevenMotionTracker()
+    sm67 = MemeSmoother()
+    hit_at = None
+    # Simulate 25 FPS pumping: left goes up->down->up while right goes down->up->down
+    ys_seq = [
+        (0.66, 0.66), (0.63, 0.69), (0.60, 0.72), (0.58, 0.74),
+        (0.61, 0.71), (0.65, 0.67), (0.69, 0.63), (0.73, 0.59),
+        (0.71, 0.61), (0.67, 0.65), (0.62, 0.70), (0.59, 0.73),
+    ]
+    for i, (yl, yr) in enumerate(ys_seq):
+        ts = 10.0 + i * 0.04
+        # Drop 1 hand on frames 4 & 8 to simulate motion blur -> Pose wrists seamlessly bridge!
+        if i in (4, 8):
+            h_list = [make_hand(palm=(0.30, yl - 0.06), is_open_palm=False)]
+        else:
+            h_list = [
+                make_hand(palm=(0.30, yl - 0.06), is_open_palm=False),
+                make_hand(palm=(0.70, yr - 0.06), is_open_palm=False),
+            ]
+        p_feat = make_pose({15: (0.30, yl, 0.92), 16: (0.70, yr, 0.92)})
+        sc = t67.update(ts, h_list, pose=p_feat, face=face)
+        raw_m, raw_c, raw_r, _ = classify_meme(FrameSignals(face=face, hands=h_list, pose=p_feat, six_seven_score=sc), baseline=base)
+        act_m, _, _, _, _ = sm67.update(ts, raw_m, raw_c, raw_r)
+        if act_m == "six_seven_kid" and hit_at is None:
+            hit_at = ts - 10.0
+    assert hit_at is not None and hit_at <= 0.45, f"6-7 must lock fast (<=0.45s) even with cupped palms & blur, got {hit_at}"
+
+    # (ii) Anti-false-positive: both hands moving UP & DOWN TOGETHER (in-phase) must NOT trigger 6-7!
+    t_inphase = SixSevenMotionTracker()
+    max_inphase = 0.0
+    for i, y in enumerate([0.66, 0.60, 0.55, 0.62, 0.70, 0.75, 0.68, 0.58, 0.66, 0.74]):
+        h_list = [make_hand(palm=(0.30, y), is_open_palm=True), make_hand(palm=(0.70, y), is_open_palm=True)]
+        max_inphase = max(max_inphase, t_inphase.update(20.0 + i * 0.04, h_list, face=face))
+    assert max_inphase < 0.66, f"In-phase 2-hand movement must NOT trigger 6-7, got {max_inphase}"
+
+    # (iii) Anti-false-positive: 1 stationary hand + 1 waving hand must NOT trigger 6-7!
+    t_onehand = SixSevenMotionTracker()
+    max_one = 0.0
+    for i, y in enumerate([0.66, 0.58, 0.54, 0.64, 0.74, 0.60, 0.54, 0.72, 0.58, 0.74]):
+        h_list = [make_hand(palm=(0.30, 0.66), is_open_palm=True), make_hand(palm=(0.70, y), is_open_palm=True)]
+        max_one = max(max_one, t_onehand.update(30.0 + i * 0.04, h_list, face=face))
+    assert max_one < 0.66, f"1-hand wave must NOT trigger 6-7, got {max_one}"
+
+    # (iv) Anti-false-positive: 2 closed fists pumping alternatingly must NOT trigger 6-7!
+    t_fists = SixSevenMotionTracker()
+    max_fists = 0.0
+    for i, (yl, yr) in enumerate(ys_seq):
+        h_list = [make_hand(palm=(0.30, yl), is_closed_fist=True), make_hand(palm=(0.70, yr), is_closed_fist=True)]
+        max_fists = max(max_fists, t_fists.update(40.0 + i * 0.04, h_list, face=face))
+    assert max_fists == 0.0, f"Closed fists must NOT trigger 6-7, got {max_fists}"
+
+    print("[PASS] Anti-false-positive & 3D Hand-vs-Face / Pointing-vs-Fist / 6-7 Motion guards verified!")
 
     # Guard 5: Personal ML 512-dim LibreFace AU Embedding Few-Shot test
     with tempfile.TemporaryDirectory() as tmp:

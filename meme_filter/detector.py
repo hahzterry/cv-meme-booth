@@ -505,11 +505,11 @@ def classify_meme(
         return "hide_the_pain_harold", conf, why, candidates
 
     # =========================================================================
-    # TIER 2: DYNAMIC 2-HAND MOTION — 6-7 Kid
+    # TIER 2: DYNAMIC 2-HAND MOTION — 6-7 Kid (hands + Pose wrist motion-blur fallback)
     # =========================================================================
-    if signals.six_seven_score >= 0.70 and len(hands) >= 2:
-        conf = min(0.98, 0.72 + signals.six_seven_score * 0.26)
-        why = f"2 tay nhấp lên xuống ({signals.six_seven_score:.0%})"
+    if signals.six_seven_score >= 0.66:
+        conf = min(0.98, 0.76 + signals.six_seven_score * 0.22)
+        why = f"2 tay nhấp lên xuống 6-7 ({signals.six_seven_score:.0%})"
         add("six_seven_kid", conf, why)
         return "six_seven_kid", conf, why, candidates
 
@@ -648,8 +648,8 @@ def classify_meme(
         if below_nose and (palm_d < avg_palm * 1.35 or tip_d < avg_palm * 0.88):
             add("trade_offer", 0.90, "Chắp 2 bàn tay trước ngực")
 
-    # Khaby Lame: both open palms held lower below chin, spaced apart
-    if len(hands) >= 2:
+    # Khaby Lame: both open palms held lower below chin, spaced apart (paused while actively pumping 6-7)
+    if len(hands) >= 2 and signals.six_seven_score < 0.35:
         h0, h1 = hands[0], hands[1]
         sep_x = abs(h0.palm_center[0] - h1.palm_center[0])
         avg_palm = (h0.palm_size + h1.palm_size) * 0.5
@@ -985,47 +985,142 @@ class SpeechMotionTracker:
 
 
 class SixSevenMotionTracker:
-    """Detects alternating up-and-down hand motion ('6-7' weighing-scales gesture)."""
+    """Detects alternating up-and-down hand motion ('6-7' weighing-scales gesture).
 
-    def __init__(self, window_sec: float = 0.85):
+    Key improvements for real-world webcam/phone motion:
+    - Accepts relaxed/cupped palms-up hands (not just flat-to-camera `is_open_palm`),
+      while strictly rejecting fists, peace signs, thumbs-up, and pointing.
+    - Seamlessly falls back to `PoseLandmarker` wrists during 1-2 frame hand motion blur.
+    - Enforces true anti-phase seesaw physics (`amp_diff` vs `amp_sum` & both hands moving)
+      so in-phase clapping/bouncing or 1-hand waving never false-triggers.
+    - Triggers rapidly on the first clear seesaw reversal with a short momentum latch.
+    """
+
+    def __init__(self, window_sec: float = 1.15, latch_sec: float = 0.58):
         self.window_sec = window_sec
-        self.samples: deque[tuple[float, float, float]] = deque(maxlen=40)
+        self.latch_sec = latch_sec
+        self.samples: deque[tuple[float, float, float]] = deque(maxlen=48)
+        self._last_hit_ts: float = -999.0
+        self._last_score: float = 0.0
+        self._last_valid_ts: float = -999.0
 
-    def update(self, now: float, hands: list[HandFeatures]) -> float:
+    @staticmethod
+    def _hand_incompatible(h: HandFeatures) -> bool:
+        return h.is_closed_fist or h.is_peace_sign or h.is_thumbs_up or h.is_index_only
+
+    def _reset_latch(self):
+        self._last_hit_ts = -999.0
+        self._last_score = 0.0
+
+    def update(
+        self,
+        now: float,
+        hands: list[HandFeatures],
+        pose: PoseFeatures | None = None,
+        face: FaceFeatures | None = None,
+    ) -> float:
         while self.samples and (now - self.samples[0][0]) > self.window_sec:
             self.samples.popleft()
 
-        if len(hands) < 2:
+        # Any visible incompatible gesture immediately cancels 6-7 latch
+        if any(self._hand_incompatible(h) for h in hands):
+            self.samples.clear()
+            self._reset_latch()
             return 0.0
 
-        h_sorted = sorted(hands[:2], key=lambda h: h.palm_center[0])
-        h_l, h_r = h_sorted[0], h_sorted[1]
-        if not (h_l.is_open_palm and h_r.is_open_palm):
+        min_y_allowed = (face.forehead[1] - face.height * 0.12) if face is not None else 0.12
+
+        coords: tuple[float, float, float, float] | None = None  # (x_l, y_l, x_r, y_r)
+        if len(hands) >= 2:
+            h_sorted = sorted(hands[:2], key=lambda h: h.wrist[0])
+            h_l, h_r = h_sorted[0], h_sorted[1]
+            # Track anatomical wrist (landmark 0) so Hand <-> Pose wrist fallback has zero Y offset jump
+            coords = (h_l.wrist[0], h_l.wrist[1], h_r.wrist[0], h_r.wrist[1])
+        elif pose is not None and len(pose.landmarks) > POSE_RIGHT_WRIST:
+            lw = pose.landmarks[POSE_LEFT_WRIST]
+            rw = pose.landmarks[POSE_RIGHT_WRIST]
+            if (
+                lw[2] >= 0.45
+                and rw[2] >= 0.45
+                and 0.02 <= lw[0] <= 0.98
+                and 0.02 <= rw[0] <= 0.98
+                and lw[1] <= 0.95
+                and rw[1] <= 0.95
+            ):
+                if lw[0] <= rw[0]:
+                    coords = (lw[0], lw[1], rw[0], rw[1])
+                else:
+                    coords = (rw[0], rw[1], lw[0], lw[1])
+
+        if coords is None:
+            # Brief bridge across 1-2 dropped frames while actively latched
+            if (now - self._last_hit_ts) <= 0.25 and (now - self._last_valid_ts) <= 0.18:
+                return max(0.66, self._last_score * 0.92)
+            self._reset_latch()
             return 0.0
 
-        self.samples.append((now, h_l.palm_center[1], h_r.palm_center[1]))
-        if len(self.samples) < 7:
+        x_l, y_l, x_r, y_r = coords
+        sep_x = x_r - x_l
+        # Reject hands clasped together (Trade Offer) or raised above forehead (Absolute Cinema) or off bottom edge
+        if sep_x < 0.13 or min(y_l, y_r) < min_y_allowed or max(y_l, y_r) > 0.96:
+            self.samples.clear()
+            self._reset_latch()
             return 0.0
 
+        self._last_valid_ts = now
+        self.samples.append((now, y_l, y_r))
+
+        if len(self.samples) < 5 or (self.samples[-1][0] - self.samples[0][0]) < 0.14:
+            if (now - self._last_hit_ts) <= self.latch_sec:
+                return max(0.68, self._last_score * 0.94)
+            return 0.0
+
+        ys_l = [s[1] for s in self.samples]
+        ys_r = [s[2] for s in self.samples]
         diffs = [s[1] - s[2] for s in self.samples]
-        amp = max(diffs) - min(diffs)
-        if amp < 0.09:
-            return 0.0
+        sums = [s[1] + s[2] for s in self.samples]
+
+        amp_l = max(ys_l) - min(ys_l)
+        amp_r = max(ys_r) - min(ys_r)
+        amp_diff = max(diffs) - min(diffs)
+        amp_sum = max(sums) - min(sums)
+
+        # Require BOTH hands to move vertically and predominantly in opposite (anti-phase) directions
+        both_moving = min(amp_l, amp_r) >= 0.030
+        anti_phase = (amp_diff >= max(amp_l, amp_r) * 1.12) and (amp_diff >= amp_sum * 0.72)
 
         reversals = 0
         last_dir = 0
         for i in range(1, len(diffs)):
             step = diffs[i] - diffs[i - 1]
-            if abs(step) < 0.010:
+            if abs(step) < 0.008:
                 continue
             cur_dir = 1 if step > 0 else -1
             if last_dir != 0 and cur_dir != last_dir:
                 reversals += 1
             last_dir = cur_dir
 
-        if reversals >= 2 and amp >= 0.10:
-            return min(1.0, 0.58 + amp * 2.2 + min(reversals, 4) * 0.08)
+        if both_moving and anti_phase and (
+            (reversals >= 1 and amp_diff >= 0.10) or (reversals >= 2 and amp_diff >= 0.072)
+        ):
+            score = min(1.0, 0.72 + amp_diff * 1.8 + min(reversals, 4) * 0.06)
+            self._last_hit_ts = now
+            self._last_score = score
+            return score
+
+        # Short momentum latch keeps 6-7 steady across turnaround dead-zones while continuing to pump
+        if (now - self._last_hit_ts) <= self.latch_sec and amp_diff >= 0.045:
+            return max(0.68, self._last_score * 0.94)
+
+        # Pre-trigger ramp signal (0.35..0.55) suppresses static Khaby Lame while starting the first pump
+        if both_moving and anti_phase and amp_diff >= 0.055:
+            return min(0.55, 0.35 + amp_diff * 1.8)
+
         return 0.0
+
+
+# Dynamic motion memes whose tracker already integrates temporal evidence across frames
+_FAST_DYNAMIC_MEMES = frozenset({"six_seven_kid"})
 
 
 class MemeSmoother:
@@ -1069,10 +1164,16 @@ class MemeSmoother:
         if non_none:
             voted_id, voted_count = Counter(non_none).most_common(1)[0]
 
+        active_grace = (
+            max(self.exit_grace_sec, 0.62)
+            if self.active_id in _FAST_DYNAMIC_MEMES
+            else self.exit_grace_sec
+        )
+
         if raw_id is None:
             if voted_id != self.active_id:
                 self.pending_id = None
-            if self.active_id is not None and (now - self.last_active_seen) > self.exit_grace_sec:
+            if self.active_id is not None and (now - self.last_active_seen) > active_grace:
                 self.active_id = None
                 self.active_conf = 0.0
                 self.active_reason = "Đang chờ tạo dáng..."
@@ -1093,15 +1194,26 @@ class MemeSmoother:
             self.pending_since = now
 
         elapsed = now - self.pending_since
-        needed = self.enter_sec if conf >= 0.85 else self.enter_sec * 1.2
+        if raw_id in _FAST_DYNAMIC_MEMES:
+            # Already temporally validated over multiple frames by motion tracker -> avoid double delay
+            needed = 0.03
+            req_votes = 2
+        else:
+            needed = self.enter_sec if conf >= 0.85 else self.enter_sec * 1.2
+            req_votes = self.min_votes
+
+        cand_votes = sum(1 for v in self.votes if v == raw_id)
         time_prog = min(1.0, elapsed / max(needed, 1e-3))
-        vote_prog = min(1.0, (voted_count if voted_id == raw_id else 1) / max(self.min_votes, 1))
+        vote_prog = min(1.0, cand_votes / max(req_votes, 1))
         progress = min(time_prog, vote_prog)
 
-        # Require BOTH sustained hold time AND majority-vote consensus (when buffer has enough frames)
-        votes_ok = (voted_id == raw_id) and (
-            voted_count >= self.min_votes or (len(self.votes) < self.min_votes and voted_count == len(self.votes))
-        )
+        # Require BOTH sustained hold time AND vote consensus
+        if raw_id in _FAST_DYNAMIC_MEMES:
+            votes_ok = cand_votes >= req_votes
+        else:
+            votes_ok = (voted_id == raw_id) and (
+                voted_count >= req_votes or (len(self.votes) < req_votes and voted_count == len(self.votes))
+            )
         if elapsed >= needed and votes_ok:
             self.active_id = raw_id
             self.active_conf = conf
@@ -1341,8 +1453,8 @@ class MemeDetector:
         active_cups = self._last_cups if (now - self._last_cup_time) <= self.cup_persist_sec else []
         held_cup = is_cup_held(active_cups, hands_feat, pose_feat)
 
-        # 5. Dynamic 6-7 motion tracker + Speech/Jaw-Motion rejection gate
-        six_seven_score = self.motion_tracker.update(now, hands_feat)
+        # 5. Dynamic 6-7 motion tracker (hands + Pose wrist fallback) + Speech/Jaw-Motion rejection gate
+        six_seven_score = self.motion_tracker.update(now, hands_feat, pose=pose_feat, face=face_feat)
         is_talking, jaw_std = self.speech_tracker.update(now, face_feat)
 
         # 6. Option 1 (EmotiEffLib) + Option 2 (LibreFace FACS AU) on face crop (strided for 25-30 FPS CPU!)
