@@ -23,8 +23,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meme Booth Studio — Interactive Portrait Booth</title>
-  <link rel="stylesheet" href="/styles.css?v=20" />
-  <script defer src="/app.js?v=20"></script>
+  <link rel="stylesheet" href="./styles.css?v=21" />
+  <script defer src="./catalog.js?v=21"></script>
+  <script defer src="./app.js?v=21"></script>
 </head>
 <body>
   <div class="zine-sheet">
@@ -175,8 +176,8 @@
         <label for="eventName">Event name <span>(optional)</span></label>
         <input id="eventName" type="text" maxlength="40" placeholder="Your event or company">
         <label for="viewMode">Experience</label>
-        <select id="viewMode"><option value="guest">Guest portrait mode</option><option value="meme">Meme reference demo</option></select>
-        <p class="session-note" id="modeNote">Guest mode uses original portraits and neutral pose names.</p>
+        <select id="viewMode"><option value="meme" selected>Meme reference demo</option><option value="guest">Guest portrait mode</option></select>
+        <p class="session-note" id="modeNote">Reference images are for authorized demonstrations. Captured portraits and cards use original guest photography.</p>
       </div>
     </section>
     <!-- Main Photo Booth Stage -->
@@ -192,7 +193,8 @@
         </div>
 
         <div class="booth-frame">
-          <img id="camStream" src="/cam.mjpg" alt="Live camera feed" />
+          <img id="camStream" class="hidden" alt="Live camera feed" />
+          <div id="offlineCamera" class="offline-camera"><strong>Explore the 21 pose challenges</strong><p>Camera recognition requires the local booth server. The complete catalog and pose previews work without it.</p><a href="#poseCatalog">View all 21 poses</a></div>
           <div id="captureCountdown" class="capture-countdown hidden" role="status" aria-live="polite"></div>
 
           <!-- Debug Telemetry Strip (visible only when Tracking debug is ON) -->
@@ -269,11 +271,11 @@
     </main>
 
     <!-- Bottom: 21-Meme Zine Index -->
-    <section class="index-section" aria-label="21 poses and expressions">
+    <section class="index-section" id="poseCatalog" aria-label="21 poses and expressions">
       <div class="index-head">
         <div>
           <h2 class="index-title" id="indexTitle">21 poses &amp; expressions</h2>
-          <p class="index-sub">Select <strong>Train pose</strong> to record a two-second personal gesture or expression sample.</p>
+          <p class="index-sub">Explore all 21 pose references. Select <strong>Preview</strong> to see a pose; connect the local booth to train or match it in real time.</p>
         </div>
         <div class="filter-bar" id="filterChips" role="tablist" aria-label="Filter poses">
           <button class="filter-tab active" data-filter="all" id="filterAllBtn">All (21)</button>
@@ -291,6 +293,7 @@
     </section>
   </div>
 
+  <dialog id="posePreviewDialog" class="photo-dialog" aria-labelledby="posePreviewTitle"><div class="photo-dialog-head"><h2 id="posePreviewTitle">Pose preview</h2><button class="zine-btn" id="closePosePreview">Close</button></div><img id="posePreviewImage" alt="" class="offline-preview-image"><p id="posePreviewInstructions"></p><p class="photo-privacy">Reference preview only. No live camera match is being performed.</p></dialog>
   <dialog id="photoDialog" class="photo-dialog" aria-labelledby="photoTitle">
     <div class="photo-dialog-head"><div><span class="studio-kicker">YOUR KEEPSAKE</span><h2 id="photoTitle">Photo captured</h2></div><button id="closePhoto" class="zine-btn" aria-label="Close photo preview">Close</button></div>
     <img id="photoPreview" alt="Captured guest portrait">

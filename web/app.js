@@ -9,7 +9,9 @@
   let lastCamRes = "";
   let toastTimer = null;
   let latestState = null;
-  let viewMode = "guest";
+  let viewMode = "meme";
+  let connected = false;
+  let eventSource = null;
   let captureBusy = false;
   let capturedUrl = null;
   let capturedInfo = null;
@@ -109,6 +111,7 @@
   }
 
   async function sendControl(key, value) {
+    if (!connected) { showToast("Start the local booth server to use camera controls."); return; }
     try {
       const res = await fetch("/control", {
         method: "POST",
@@ -471,6 +474,7 @@
     } catch (_) { showToast("Unable to create your card. Please retake the photo."); }
   });
   async function capturePhoto() {
+    if (!connected) { showToast("Connect the local booth camera to take a photo."); return; }
     if (captureBusy) return;
     captureBusy = true; btnSnap.disabled = true;
     const count = byId("captureCountdown");
@@ -489,12 +493,12 @@
       await byId("photoPreview").decode();
       photoDialog.showModal();
     } catch (e) { clearCapture(); showToast(e.message || "Photo unavailable. Try again."); }
-    finally { count.classList.add("hidden"); captureBusy = false; btnSnap.disabled = false; }
+    finally { count.classList.add("hidden"); captureBusy = false; btnSnap.disabled = !connected; }
   }
   byId("viewMode").addEventListener("change", (e) => {
     viewMode = e.target.value;
     document.body.dataset.view = viewMode;
-    byId("modeNote").textContent = viewMode === "guest" ? "Guest mode uses original portraits and neutral pose names." : "Reference artwork is for authorized demonstration use only.";
+    byId("modeNote").textContent = viewMode === "guest" ? "Guest mode uses original portraits and neutral pose names." : "Reference images are for authorized demonstrations. Captured portraits and cards use original guest photography.";
     if (latestState) { lastShownMemeId = null; updateShowcase(latestState); }
     renderGrid(window.__lastTrainedCounts || {},lastShownMemeId);
   });
@@ -533,6 +537,17 @@
     return meme.category === currentFilter;
   }
 
+  const posePreviewDialog = byId("posePreviewDialog");
+  byId("closePosePreview").addEventListener("click", () => posePreviewDialog.close());
+  function showOfflinePreview(m) {
+    byId("posePreviewTitle").textContent = poseName(m);
+    const image = byId("posePreviewImage");
+    image.classList.toggle("hidden", viewMode !== "meme");
+    if (viewMode === "meme") { image.src = "./" + m.file; image.alt = m.name; }
+    else { image.removeAttribute("src"); image.alt = ""; }
+    byId("posePreviewInstructions").textContent = m.pose_en;
+    posePreviewDialog.showModal();
+  }
   function renderGrid(trainedCounts, activeId) {
     const query = searchText.value.trim().toLowerCase();
     const items = catalog.filter((m) => matchesFilter(m, trainedCounts) && [poseName(m),m.category,m.pose_en].join(" ").toLowerCase().includes(query));
@@ -551,7 +566,7 @@
 
       cell.innerHTML = `
         <div class="cell-top">
-          ${viewMode === "meme" ? `<img class="cell-thumb" src="/${escapeHTML(m.file)}" alt="${escapeHTML(m.name)}" loading="lazy" />` : `<span class="cell-thumb pose-icon" aria-hidden="true">${{"Facial Expressions":"◉","One-Hand Gestures":"✦","Two Hands":"✳","Hand + Face":"◈","Full Body":"◇","Held Cup":"✧","Hands + Head":"◉","Two-Hand Motion":"↕"}[m.category] || "✦"}</span>`}
+          ${viewMode === "meme" ? `<img class="cell-thumb" src="./${escapeHTML(m.file)}" alt="${escapeHTML(m.name)}" loading="lazy" />` : `<span class="cell-thumb pose-icon" aria-hidden="true">${{"Facial Expressions":"◉","One-Hand Gestures":"✦","Two Hands":"✳","Hand + Face":"◈","Full Body":"◇","Held Cup":"✧","Hands + Head":"◉","Two-Hand Motion":"↕"}[m.category] || "✦"}</span>`}
           <div class="cell-meta">
             <div class="cell-index-row">
               <span class="cell-num">#${idx}</span>
@@ -563,7 +578,7 @@
         </div>
         <p class="cell-pose">${escapeHTML(m.pose_en)}</p>
         <div class="cell-actions">
-          <button class="cell-btn btn-teach" data-act="record">Train pose</button>
+          <button class="cell-btn btn-teach" data-act="record" ${connected ? "" : "disabled title=\"Requires local booth server\""}>Train pose</button>
           <button class="cell-btn ${isThisPreview ? "btn-preview-active" : ""}" data-act="preview">${isThisPreview ? "Exit preview" : "Preview"}</button>
           ${cnt > 0 ? `<button class="cell-btn btn-clear" data-act="clear" title="Clear training samples">Clear</button>` : ""}
         </div>
@@ -571,6 +586,7 @@
 
       cell.querySelector('[data-act="record"]').addEventListener("click", () => sendControl("record", m.id));
       cell.querySelector('[data-act="preview"]').addEventListener("click", () => {
+        if (!connected) { showOfflinePreview(m); return; }
         sendControl("preview", lastManualMemeId === m.id ? "" : m.id);
       });
       const clr = cell.querySelector('[data-act="clear"]');
@@ -657,7 +673,7 @@
 
       if (shownId !== lastShownMemeId) {
         memeImg.style.animation = "none";
-        if (viewMode === "meme") memeImg.src = `/${info.file}`;
+        if (viewMode === "meme") memeImg.src = `./${info.file}`;
         void memeImg.offsetWidth;
         memeImg.style.animation = "";
       }
@@ -712,39 +728,63 @@
     lastShownMemeId = shownId;
   }
 
-  async function init() {
-    let res;
-    try {
-      res = await fetch("/api/catalog");
-      if (!res.ok) throw new Error("Catalog unavailable");
-      catalog = await res.json();
-      if (!Array.isArray(catalog)) throw new Error("Catalog unavailable");
-    } catch (_) {
-      statusText.textContent = "Local server unavailable. Reconnecting…";
-      setTimeout(init,1800); return;
-    }
-    catalogById = Object.fromEntries(catalog.map((m) => [m.id, m]));
-    if (indexTitle) indexTitle.textContent = `${catalog.length} poses & expressions`;
-    if (filterAllBtn) filterAllBtn.textContent = `All (${catalog.length})`;
-    renderGrid({}, null);
-
-    try {
-      const st = await (await fetch("/api/state")).json();
-      if (st && Object.keys(st).length) updateShowcase(st);
-    } catch (_) {}
-
-    const es = new EventSource("/events");
-    es.onmessage = (ev) => {
-      try {
-        const data = JSON.parse(ev.data);
-        if (data && Object.keys(data).length) updateShowcase(data);
-      } catch (_) {}
-    };
-    es.onerror = () => {
-      statusText.textContent = "Reconnecting to the local server…";
+  function setConnected(value) {
+    const changed = connected !== value;
+    connected = value;
+    document.body.dataset.connection = value ? "connected" : "offline";
+    btnSnap.disabled = !value || captureBusy;
+    [btnCamSource,resSelect,btnFaceExpr,btnDebug,btnCalib].forEach(el => { el.disabled = !value; });
+    document.querySelectorAll("[data-mode-btn], [data-engine-btn]").forEach(el => { el.disabled = !value; });
+    const camera = byId("camStream");
+    camera.classList.toggle("hidden", !value);
+    byId("offlineCamera").classList.toggle("hidden", value);
+    if (value && !camera.getAttribute("src")) camera.setAttribute("src","/cam.mjpg");
+    if (!value) {
+      camera.removeAttribute("src");
       liveLed.classList.remove("is-live");
-    };
+      statusText.textContent = "Catalog preview · Start the local Python booth for live matching";
+      vfTallyTag.textContent = "Preview only";
+    }
+    if (changed) renderGrid(window.__lastTrainedCounts || {}, lastShownMemeId);
   }
-
-  init();
+  function useCatalog(items) {
+    if (!Array.isArray(items) || !items.length) return;
+    catalog = items;
+    catalogById = Object.fromEntries(catalog.map(m => [m.id,m]));
+    indexTitle.textContent = catalog.length + " poses & expressions";
+    filterAllBtn.textContent = "All (" + catalog.length + ")";
+    renderGrid(window.__lastTrainedCounts || {},lastShownMemeId);
+  }
+  async function connectBooth() {
+    // A static host can return HTML on missing API routes. Never treat that as a live booth.
+    try {
+      const res = await fetch("/api/catalog", {cache:"no-store"});
+      if (!res.ok) throw new Error("No local booth");
+      const items = await res.json();
+      if (!Array.isArray(items) || items.length !== 21) throw new Error("No local booth");
+      useCatalog(items);
+      const r = await fetch("/api/state", {cache:"no-store"});
+      if (!r.ok) throw new Error("No local booth");
+      const state = await r.json();
+      if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Invalid local state");
+      if (Object.keys(state).length) { setConnected(true); updateShowcase(state); }
+      eventSource = new EventSource("/events");
+      eventSource.onmessage = ev => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (data && typeof data === "object" && Object.keys(data).length) { setConnected(true); updateShowcase(data); }
+        } catch (_) {}
+      };
+      eventSource.onerror = () => {
+        setConnected(false);
+        eventSource.close();
+        eventSource = null;
+        setTimeout(connectBooth, 3000);
+      };
+    } catch (_) { setConnected(false); setTimeout(connectBooth,3000); }
+  }
+  useCatalog(window.MEME_BOOTH_CATALOG || []);
+  setConnected(false);
+  // Browsing the web folder as a file does not require a local API.
+  if (window.location?.protocol !== "file:") connectBooth();
 })();

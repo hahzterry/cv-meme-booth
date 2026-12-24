@@ -34,3 +34,9 @@ node tests/test_web_controller.cjs
 ```
 
 The Node test uses mocked browser elements; it does not require Node at runtime. On an environment with Pillow/NumPy but without OpenCV, `python3 tests/test_studio_api.py --mock-encoder` exercises only the HTTP and JPEG pipeline with a substitute encoder.
+
+## Catalog-first revision
+
+- Validated all 21 static catalog entries and image bytes, including copies in the portable web folder.
+- Node mock test verifies that all 21 appear immediately, preview works before connection, camera controls are disabled offline, guest/reference mode switches and filtering work, and disconnect preserves the catalog.
+- Re-ran the synthetic-frame Python HTTP API test successfully. The original detector hardware and real-browser verification limits above remain.

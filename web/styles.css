@@ -1465,3 +1465,30 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline:3px soli
   .catalog-search{flex-wrap:wrap;}
   .catalog-search input{max-width:none;}
 }
+
+/* Catalog-first edition: large full-image previews and responsive dense grid. */
+ .index-section { scroll-margin-top:14px; }
+body[data-connection="offline"] .index-section { order:-1; }
+.zine-bar { order:-3; }
+.studio-intro { order:-2; }
+.pose-grid {grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.pose-cell {padding:9px;gap:8px;border-radius:12px;}
+.cell-top {display:flex;flex-direction:column;align-items:stretch;gap:8px;}
+.cell-thumb {display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;background:#211b23;border-radius:8px;}
+.pose-icon {display:grid;place-items:center;background:#f4d6e5;}
+.cell-name {white-space:normal;overflow:visible;line-height:1.18;font-size:.94rem}
+.cell-index-row {gap:4px}
+.cell-pose {font-size:.8rem;min-height:0;}
+.cell-actions {flex-wrap:wrap}
+.cell-btn {min-width:0;padding:6px;font-size:.74rem;}
+.cell-btn:disabled {opacity:.5;cursor:not-allowed}
+.offline-camera {display:grid;place-items:center;align-content:center;text-align:center;gap:14px;padding:30px;position:absolute;inset:0;color:white;background:radial-gradient(ellipse at top,#512139,#19151d 70%)}
+.offline-camera strong {font-size:clamp(1.2rem,2.5vw,2rem)}
+.offline-camera p {max-width:380px;color:#f0dce6}
+.offline-camera a {color:#ffb2d7;text-decoration:underline}
+.offline-preview-image {display:block;width:100%;max-height:55dvh;object-fit:contain;background:#211b23;border-radius:12px}
+body[data-connection="offline"] .live-stamp {font-size:0}
+body[data-connection="offline"] .live-stamp::after {content:"Offline preview";font-size:.78rem}
+@media(max-width:1250px){.pose-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:930px){.pose-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.pose-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.cell-actions{flex-direction:column}.cell-btn{min-height:42px}}

@@ -24,7 +24,7 @@ If a compatible dependency wheel is not available on your Mac, use the error out
 ## How to use the studio
 
 - Choose a webcam, camera resolution and detection engine at the top.
-- Enter an optional event/company name. Guest mode defaults to neutral pose names and does not display the bundled reference artwork. Meme reference demo is an optional separate view.
+- Enter an optional event/company name. Meme reference demo is the default, displaying the full visual catalog. Guest portrait mode is an optional neutral-name view that hides reference artwork. Captured photos and cards exclude meme artwork in both modes.
 - Pick a pose or expression; hold it briefly until matched. You can preview, train for two seconds, calibrate neutral posture, and filter or search the pose catalog.
 - Select **Take photo**, wait for the three-second countdown, then download the original JPEG or a 750 × 1050 px trading-card PNG. The card uses the guest's actual portrait, neutral pose label and optional event name. A close-up card crop is intentional. Retake as needed.
 - Photos are not automatically written by the web capture flow; the browser handles downloadable files. The desktop snapshot shortcut retains the original on-disk snapshot functionality.
@@ -46,7 +46,7 @@ python3 run.py --desktop
 python3 run.py --port 8877
 ```
 
-The local studio is a Python camera/CV application, not a static Vercel website. Keep its computer running while using it.
+Live recognition is a Python camera/CV application. The web folder can be opened directly or served as a static preview, with all 21 bundled references, filters and offline preview dialogs; live camera controls require the local Python server. Do not expose live operator endpoints publicly.
 
 ## What's inside
 
@@ -69,3 +69,7 @@ The exported card is a digital image, not a printer driver. Verify the actual pr
 ## Validation
 
 See TESTING.md for the checks performed and real-device verification steps.
+
+## Catalog-first changes
+
+The curated catalog now appears before the live stage when the camera is offline, and below the working live stage when connected. web/catalog.js and web/memes are bundled copies generated from the original catalog and images; synchronize them if you modify the source catalog. Reference mode starts by default; only use reference images for authorized demonstrations.

@@ -96,6 +96,9 @@ class WebStreamServer:
                 if path == "/styles.css":
                     self._send_bytes((parent.web_dir / "styles.css").read_bytes(), "text/css; charset=utf-8")
                     return
+                if path == "/catalog.js":
+                    self._send_bytes((parent.web_dir / "catalog.js").read_bytes(), "application/javascript; charset=utf-8")
+                    return
                 if path == "/app.js":
                     self._send_bytes((parent.web_dir / "app.js").read_bytes(), "application/javascript; charset=utf-8")
                     return
