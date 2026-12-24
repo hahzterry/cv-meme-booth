@@ -25,6 +25,7 @@ from meme_filter.detector import (  # noqa: E402
     PoseFeatures,
     SpeechMotionTracker,
     classify_meme,
+    extract_hand_features,
 )
 from meme_filter.face_expression import FaceExpressionSignals  # noqa: E402
 from meme_filter.personal_model import (  # noqa: E402
@@ -313,7 +314,23 @@ def run_unit_tests():
     got_z, _, _, _ = classify_meme(fwd_temple, baseline=base)
     assert got_z == "leo_pointing", f"Hand 35cm forward of nose overlapping temple must fire leo_pointing, got {got_z}"
 
-    print("[PASS] Anti-false-positive & 3D Hand-vs-Face Separation guards verified!")
+    # Guard 4c: Foreshortened forward pointing straight toward camera lens must NOT trigger Closed Fist (success_kid)!
+    raw_pt = [(0.25, 0.62, 0.0)] * 21
+    raw_pt[0] = (0.25, 0.72, 0.0)   # wrist
+    raw_pt[5] = (0.23, 0.60, -0.02) # index MCP
+    raw_pt[6] = (0.23, 0.59, -0.06) # index PIP pointing straight at lens (-z)
+    raw_pt[7] = (0.23, 0.58, -0.10) # index DIP
+    raw_pt[8] = (0.23, 0.57, -0.13) # index TIP foreshortened in 2D but extended in 3D!
+    raw_pt[9] = (0.25, 0.60, 0.0)
+    raw_pt[10], raw_pt[11], raw_pt[12] = (0.25, 0.63, -0.01), (0.25, 0.66, 0.01), (0.25, 0.67, 0.02)  # curled middle
+    raw_pt[13], raw_pt[14], raw_pt[15], raw_pt[16] = (0.27, 0.61, 0.0), (0.27, 0.64, -0.01), (0.27, 0.67, 0.01), (0.27, 0.68, 0.02)
+    raw_pt[17], raw_pt[18], raw_pt[19], raw_pt[20] = (0.29, 0.62, 0.0), (0.29, 0.65, -0.01), (0.29, 0.67, 0.01), (0.29, 0.68, 0.02)
+    h_foreshort = extract_hand_features(raw_pt, handedness="Right", ml_gesture="None", ml_gesture_score=0.0)
+    assert h_foreshort.is_index_only and not h_foreshort.is_closed_fist, "Foreshortened pointing must be index_only, NOT closed_fist!"
+    got_fs, _, _, _ = classify_meme(FrameSignals(face=face_16_9, hands=[h_foreshort], aspect_ratio=16.0 / 9.0), baseline=base)
+    assert got_fs == "leo_pointing", f"Foreshortened pointing straight at camera expected leo_pointing, got {got_fs}"
+
+    print("[PASS] Anti-false-positive & 3D Hand-vs-Face / Pointing-vs-Fist guards verified!")
 
     # Guard 5: Personal ML 512-dim LibreFace AU Embedding Few-Shot test
     with tempfile.TemporaryDirectory() as tmp:

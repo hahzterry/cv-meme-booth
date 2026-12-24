@@ -183,6 +183,25 @@ def _angle_at_joint(
     return math.degrees(math.acos(cos_val))
 
 
+def _dist3d(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+
+def _angle_at_joint_3d(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+) -> float:
+    v1x, v1y, v1z = a[0] - b[0], a[1] - b[1], a[2] - b[2]
+    v2x, v2y, v2z = c[0] - b[0], c[1] - b[1], c[2] - b[2]
+    n1 = math.sqrt(v1x * v1x + v1y * v1y + v1z * v1z)
+    n2 = math.sqrt(v2x * v2x + v2y * v2y + v2z * v2z)
+    if n1 < 1e-6 or n2 < 1e-6:
+        return 0.0
+    cos_val = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y + v1z * v2z) / (n1 * n2)))
+    return math.degrees(math.acos(cos_val))
+
+
 def extract_hand_features(
     raw_landmarks: list[tuple[float, float, float]],
     handedness: str = "Unknown",
@@ -190,29 +209,54 @@ def extract_hand_features(
     ml_gesture_score: float = 0.0,
     ml_gesture_scores: dict[str, float] | None = None,
 ) -> HandFeatures:
-    """Combine geometric landmark analysis with MediaPipe ML GestureRecognizer output."""
+    """Combine 3D geometric landmark analysis with MediaPipe ML GestureRecognizer output."""
     pts = [(p[0], p[1]) for p in raw_landmarks]
     wrist = pts[0]
+    wrist3 = raw_landmarks[0]
     palm_center = (
         (pts[0][0] + pts[5][0] + pts[9][0] + pts[13][0] + pts[17][0]) / 5.0,
         (pts[0][1] + pts[5][1] + pts[9][1] + pts[13][1] + pts[17][1]) / 5.0,
     )
+    palm_center3 = (
+        palm_center[0],
+        palm_center[1],
+        (raw_landmarks[0][2] + raw_landmarks[5][2] + raw_landmarks[9][2] + raw_landmarks[13][2] + raw_landmarks[17][2]) / 5.0,
+    )
     palm_size = max(_dist2d(wrist, pts[9]), _dist2d(pts[5], pts[17]), 0.025)
+    palm_size3 = max(_dist3d(wrist3, raw_landmarks[9]), _dist3d(raw_landmarks[5], raw_landmarks[17]), palm_size)
     g_scores = dict(ml_gesture_scores or {})
     if ml_gesture and ml_gesture != "None":
         g_scores.setdefault(ml_gesture, ml_gesture_score)
 
     def finger_extended(mcp: int, pip: int, dip: int, tip: int) -> bool:
-        d_tip = _dist2d(wrist, pts[tip])
-        d_pip = _dist2d(wrist, pts[pip])
-        ang_pip = _angle_at_joint(raw_landmarks[mcp], raw_landmarks[pip], raw_landmarks[dip])
-        ang_dip = _angle_at_joint(raw_landmarks[pip], raw_landmarks[dip], raw_landmarks[tip])
-        return (d_tip > d_pip * 1.14) and (ang_pip > 140.0) and (ang_dip > 135.0)
+        # Check BOTH 2D and 3D extension so fingers pointing straight toward the camera (foreshortened) stay detected!
+        d_tip2 = _dist2d(wrist, pts[tip])
+        d_pip2 = _dist2d(wrist, pts[pip])
+        ang_pip2 = _angle_at_joint(raw_landmarks[mcp], raw_landmarks[pip], raw_landmarks[dip])
+        ang_dip2 = _angle_at_joint(raw_landmarks[pip], raw_landmarks[dip], raw_landmarks[tip])
+        ext_2d = (d_tip2 > d_pip2 * 1.14) and (ang_pip2 > 140.0) and (ang_dip2 > 135.0)
+
+        d_tip3 = _dist3d(wrist3, raw_landmarks[tip])
+        d_pip3 = _dist3d(wrist3, raw_landmarks[pip])
+        ang_pip3 = _angle_at_joint_3d(raw_landmarks[mcp], raw_landmarks[pip], raw_landmarks[dip])
+        ang_dip3 = _angle_at_joint_3d(raw_landmarks[pip], raw_landmarks[dip], raw_landmarks[tip])
+        ext_3d = (d_tip3 > d_pip3 * 1.12) and (ang_pip3 > 138.0) and (ang_dip3 > 132.0)
+        return ext_2d or ext_3d
 
     index_ext = finger_extended(5, 6, 7, 8)
     middle_ext = finger_extended(9, 10, 11, 12)
     ring_ext = finger_extended(13, 14, 15, 16)
     pinky_ext = finger_extended(17, 18, 19, 20)
+
+    # Extra foreshortening detector for index finger pointing dead-straight at the webcam lens (-z protrusion)
+    idx_z_protrude = (
+        (raw_landmarks[8][2] < raw_landmarks[5][2] - 0.032)
+        and (raw_landmarks[8][2] < raw_landmarks[6][2] - 0.012)
+        and (_angle_at_joint_3d(raw_landmarks[5], raw_landmarks[6], raw_landmarks[7]) > 125.0)
+    )
+    ml_pointing = g_scores.get("Pointing_Up", 0.0) >= 0.55
+    if (idx_z_protrude or ml_pointing) and (not middle_ext) and (not ring_ext) and (not pinky_ext):
+        index_ext = True
 
     d_thumb_tip_pinky = _dist2d(pts[4], pts[17])
     d_thumb_ip_pinky = _dist2d(pts[3], pts[17])
@@ -232,7 +276,7 @@ def extract_hand_features(
 
     non_thumb_ext = sum([index_ext, middle_ext, ring_ext, pinky_ext])
 
-    # Fuse Google ML GestureRecognizer with strict geometric verification
+    # Fuse Google ML GestureRecognizer with strict 3D geometric verification
     ml_open = g_scores.get("Open_Palm", 0.0) >= 0.55
     ml_fist = g_scores.get("Closed_Fist", 0.0) >= 0.62
     ml_victory = g_scores.get("Victory", 0.0) >= 0.60
@@ -241,9 +285,12 @@ def extract_hand_features(
     geom_open = non_thumb_ext >= 3 and index_ext and middle_ext and ring_ext
     is_open_palm = ml_open or geom_open
 
-    tips_near_palm = all(_dist2d(pts[t], palm_center) < palm_size * 0.98 for t in (8, 12, 16, 20))
-    geom_fist = (non_thumb_ext == 0) and tips_near_palm and (not thumb_up)
-    is_closed_fist = (ml_fist and non_thumb_ext == 0 and not thumb_up) or geom_fist
+    # Strict closed-fist check: all 4 fingers genuinely curled in 3D (prevents foreshortened pointing -> fist!)
+    idx_pip_ang3 = _angle_at_joint_3d(raw_landmarks[5], raw_landmarks[6], raw_landmarks[7])
+    idx_curled_3d = (idx_pip_ang3 < 130.0) and (not idx_z_protrude) and (not ml_pointing)
+    tips_near_palm3 = all(_dist3d(raw_landmarks[t], palm_center3) < palm_size3 * 0.96 for t in (8, 12, 16, 20))
+    geom_fist = (non_thumb_ext == 0) and tips_near_palm3 and idx_curled_3d and (not thumb_up)
+    is_closed_fist = (ml_fist and non_thumb_ext == 0 and idx_curled_3d and not thumb_up) or geom_fist
 
     v_spread = _dist2d(pts[8], pts[12]) / palm_size
     geom_peace = index_ext and middle_ext and (not ring_ext) and (not pinky_ext) and (v_spread > 0.25)
