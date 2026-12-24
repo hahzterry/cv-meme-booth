@@ -171,7 +171,7 @@ class AsyncCVWorker:
             active_meme_id=None,
             raw_meme_id=None,
             confidence=0.0,
-            reason="Đang chờ tạo dáng...",
+            reason="Waiting for a pose...",
             signals=FrameSignals(),
         )
         self._result_seq: int = 0
@@ -198,7 +198,7 @@ class AsyncCVWorker:
                 active_meme_id=None,
                 raw_meme_id=None,
                 confidence=0.0,
-                reason="Đang chờ tạo dáng...",
+                reason="Waiting for a pose...",
                 signals=FrameSignals(),
             )
             self._result_seq += 1
@@ -262,7 +262,7 @@ def switch_camera_resolution(
 def main() -> int:
     args = parse_args()
 
-    print("Đang khởi tạo Meme Booth V3 (21 Memes: Pose/Hands/Cup + EmotiEffLib + LibreFace AU)...")
+    print("Starting Meme Booth Studio (21 Memes: Pose/Hands/Cup + EmotiEffLib + LibreFace AU)...")
     detector = MemeDetector(
         models_dir=BASE_DIR / "models",
         detection_mode=args.engine,
@@ -270,7 +270,7 @@ def main() -> int:
     )
     renderer = MemeRenderer(base_dir=BASE_DIR)
     print(
-        f"Đã nạp {len(renderer.images)}/{len(renderer.catalog)} ảnh meme | "
+        f"Loaded {len(renderer.images)}/{len(renderer.catalog)} reference images | "
         f"EmotiEffLib={detector.face_expr_analyzer.has_emotion_model} | "
         f"LibreFaceAU={detector.face_expr_analyzer.has_au_model} | "
         f"Calibrated={detector.personal.baseline.calibrated} | "
@@ -292,7 +292,7 @@ def main() -> int:
     snapshots_dir = BASE_DIR / "snapshots"
     meme_ids = [m["id"] for m in renderer.catalog]
     train_targets = [NEUTRAL_CLASS] + meme_ids
-    name_map = {NEUTRAL_CLASS: "NEUTRAL (Bình thường)"} | {m["id"]: m["name"] for m in renderer.catalog}
+    name_map = {NEUTRAL_CLASS: "NEUTRAL (Neutral)"} | {m["id"]: m.get("guest_name", m["name"]) for m in renderer.catalog}
 
     cur_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width
     cur_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height
@@ -366,7 +366,7 @@ def main() -> int:
             "end_at": now + 2.8,
             "samples": [],
         }
-        set_toast("Chuẩn bị hiệu chuẩn trạng thái bình thường (2s)...", 3.0)
+        set_toast("Preparing neutral calibration (2s)...", 3.0)
 
     def start_recording(target_id: str):
         now = time.monotonic()
@@ -377,7 +377,7 @@ def main() -> int:
             "end_at": now + 2.9,
             "samples": [],
         }
-        set_toast(f"Chuẩn bị ghi mẫu 2s cho: {name_map.get(target_id, target_id)}", 3.2)
+        set_toast(f"Preparing two-second training for: {name_map.get(target_id, target_id)}", 3.2)
 
     if args.calibrate:
         start_calibration()
@@ -388,11 +388,11 @@ def main() -> int:
         def on_web_control(key: str, value: str) -> dict:
             if key == "mode" and value in MODES:
                 state["mode_idx"] = MODES.index(value)
-                set_toast(f"Đã đổi bố cục: {value}")
+                set_toast(f"Layout changed: {value}")
             elif key == "engine" and value in ENGINES:
                 state["engine_idx"] = ENGINES.index(value)
                 detector.detection_mode = value
-                set_toast(f"Đã chuyển Engine: {value.upper()}")
+                set_toast(f"Detection engine: {value.upper()}")
             elif key == "cycle_engine":
                 state["engine_idx"] = (state["engine_idx"] + 1) % len(ENGINES)
                 detector.detection_mode = ENGINES[state["engine_idx"]]
@@ -406,81 +406,81 @@ def main() -> int:
             elif key == "clear_train" and value in train_targets:
                 with cv_worker.det_lock:
                     detector.personal.clear_class(value)
-                set_toast(f"Đã xóa mẫu đã học của {name_map.get(value, value)}")
+                set_toast(f"Cleared training for {name_map.get(value, value)}")
             elif key == "preview":
                 if not value:
                     state["manual_idx"] = -1
-                    set_toast("Đã tắt xem trước — quay lại CV tự động")
+                    set_toast("Preview closed — automatic detection resumed")
                 elif value in meme_ids:
                     idx = meme_ids.index(value)
                     if state["manual_idx"] == idx:
                         state["manual_idx"] = -1
-                        set_toast("Đã tắt xem trước — quay lại CV tự động")
+                        set_toast("Preview closed — automatic detection resumed")
                     else:
                         state["manual_idx"] = idx
-                        set_toast(f"Đang xem trước: {name_map.get(value, value)} (bấm lại hoặc ESC để tắt)")
+                        set_toast(f"Previewing: {name_map.get(value, value)} (click again or press Esc to exit)")
             elif key == "toggle":
                 if value == "debug":
                     state["debug"] = not state["debug"]
-                    set_toast(f"Khung xương & Telemetry: {'BẬT' if state['debug'] else 'TẮT'}")
+                    set_toast(f"Tracking debug & Telemetry: {'ON' if state['debug'] else 'OFF'}")
                 elif value == "face_expr":
                     detector.face_expressions_enabled = not detector.face_expressions_enabled
                     set_toast(
-                        f"Nhận diện biểu cảm mặt (EmotiEffLib + LibreFace AU): "
-                        f"{'BẬT' if detector.face_expressions_enabled else 'TẮT'}"
+                        f"Face expression matching (EmotiEffLib + LibreFace AU): "
+                        f"{'ON' if detector.face_expressions_enabled else 'OFF'}"
                     )
                 elif value == "guide":
                     state["guide"] = not state["guide"]
             elif key == "snapshot":
                 state["save_requested"] = True
-                set_toast("Đang lưu ảnh chụp vào snapshots/...")
+                set_toast("Saving a snapshot to snapshots/...")
             elif key == "resolution":
                 if value == "cycle":
                     cur = state["cur_res"]
                     idx = (RES_PRESETS.index(cur) + 1) % len(RES_PRESETS) if cur in RES_PRESETS else 3
                     state["pending_res"] = RES_PRESETS[idx]
-                    set_toast(f"Đang đổi độ phân giải camera sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                    set_toast(f"Changing camera resolution to {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
                 else:
                     parsed = parse_resolution_str(value)
                     if parsed is None:
-                        set_toast("Độ phân giải không hợp lệ (nhập Rộng×Cao từ 160×120 đến 3840×2160)")
+                        set_toast("Invalid resolution (enter width × height from 160×120 to 3840×2160)")
                     else:
                         state["pending_res"] = parsed
-                        set_toast(f"Đang đổi độ phân giải camera sang {parsed[0]}×{parsed[1]}...")
+                        set_toast(f"Changing camera resolution to {parsed[0]}×{parsed[1]}...")
             elif key == "refresh_cameras":
                 state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
-                set_toast(f"Tìm thấy {len(state['local_cameras'])} camera cục bộ")
+                set_toast(f"Found {len(state['local_cameras'])} local cameras")
             elif key == "phone_server":
                 if value == "start":
                     try:
                         info = phone_server.start()
-                        set_toast(f"Đã bật cổng Camera ĐT: {info['url']}", 3.5)
+                        set_toast(f"Phone camera server started: {info['url']}", 3.5)
                     except Exception as e:
-                        set_toast(f"Không bật được cổng Camera ĐT: {e}", 4.0)
+                        set_toast(f"Could not start phone camera server: {e}", 4.0)
                 elif value == "stop":
                     phone_server.stop()
                     if state["source_id"] == "phone_web":
                         state["pending_source"] = f"local:{args.camera}"
-                    set_toast("Đã tắt cổng Camera ĐT")
+                    set_toast("Phone camera server stopped")
             elif key == "camera_source":
                 if value == "phone_web":
                     try:
                         phone_server.start()
                         state["pending_source"] = "phone_web"
-                        set_toast("Đang chuyển sang Camera Điện Thoại (/phone)...", 3.5)
+                        set_toast("Switching to phone camera (/phone)...", 3.5)
                     except Exception as e:
-                        set_toast(f"Lỗi bật Phone Server: {e}", 4.0)
+                        set_toast(f"Phone server error: {e}", 4.0)
                 elif value.startswith("local:"):
                     state["pending_source"] = value
-                    set_toast(f"Đang chuyển sang {value.replace('local:', 'Camera ')}...")
+                    set_toast(f"Switching to {value.replace('local:', 'Camera ')}...")
                 elif value.startswith("url:"):
                     url_v = value[4:].strip()
                     if not url_v.startswith(("http://", "https://", "rtsp://")):
-                        set_toast("URL không hợp lệ (cần http://, https:// hoặc rtsp://)", 3.5)
+                        set_toast("Invalid URL (use http://, https:// or rtsp://)", 3.5)
                     else:
                         state["last_url"] = url_v
                         state["pending_source"] = f"url:{url_v}"
-                        set_toast(f"Đang kết nối IP Camera: {url_v}...", 3.5)
+                        set_toast(f"Connecting to IP camera: {url_v}...", 3.5)
                 elif value.startswith("android_usb_install"):
                     facing = value.split(":", 1)[1] if ":" in value else None
                     rw, rh = state["cur_res"]
@@ -517,7 +517,7 @@ def main() -> int:
                     android_usb.stop()
                     state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
                     state["pending_source"] = f"local:{args.camera}"
-                    set_toast("Đã dừng Android USB Cam, quay về webcam mặc định")
+                    set_toast("Android USB camera stopped; returning to default webcam")
             return {
                 "mode": MODES[state["mode_idx"]],
                 "engine": detector.detection_mode,
@@ -544,22 +544,22 @@ def main() -> int:
         web_server.start()
         url = f"http://{args.host}:{args.port}"
         if args.app:
-            print(f"\nĐang mở cửa sổ App Native (Meme Booth): {url}")
+            print(f"\nOpening Meme Booth app: {url}")
             threading.Timer(0.35, _launch_native_app_window, args=(url,)).start()
         else:
-            print(f"\nMeme Booth Web Studio đang chạy tại: {url}")
+            print(f"\nMeme Booth Studio is running at: {url}")
             if not args.no_open:
-                print("Đang tự động mở trình duyệt... (nhấn Ctrl+C để dừng)\n")
+                print("Opening browser... (press Ctrl+C to stop)\n")
                 threading.Timer(0.35, webbrowser.open, args=(url,)).start()
             else:
-                print("Mở link trên trong trình duyệt. Nhấn Ctrl+C để dừng.\n")
+                print("Open the URL above in your browser. Press Ctrl+C to stop.\n")
     else:
-        print("\nĐang mở cửa sổ Meme Booth (Desktop Zine Photo Booth UI)...")
+        print("\nOpening the Meme Booth desktop interface...")
         print(
-            "Phím tắt:\n"
-            "  [G] Xem bảng ảnh 21 meme     |  [M] Đổi bố cục (Chia đôi / Góc / Toàn màn)\n"
-            "  [F] Bật/tắt 6 meme mặt       |  [R] Đổi độ phân giải camera  |  [B] Hiệu chuẩn 2s\n"
-            "  [T] Tự dạy pose 2s ([ / ], SPACE, X)  |  [P] Engine  |  [D] Debug  |  [S] Chụp  |  [Q] Thoát\n"
+            "Keyboard shortcuts:\n"
+            "  [G] View 21 pose references     |  [M] Switch layout (Split / Picture-in-picture / Full screen)\n"
+            "  [F] Toggle six face matches       |  [R] Change camera resolution  |  [B] Calibrate (2s)\n"
+            "  [T] Train pose (2s) ([ / ], SPACE, X)  |  [P] Engine  |  [D] Debug  |  [S] Capture  |  [Q] Quit\n"
         )
 
     window_name = "Meme Booth"
@@ -584,11 +584,11 @@ def main() -> int:
 
                 if pending_src == "phone_web":
                     state["source_id"] = "phone_web"
-                    state["source_label"] = "ĐT · QR Web"
+                    state["source_label"] = "Phone · QR"
                     state["local_index"] = None
                     cv_worker.reset()
                     cam_fps_times.clear()
-                    set_toast("Đã chuyển sang Camera Điện Thoại — quét QR & bấm Bật camera trên ĐT", 4.0)
+                    set_toast("Phone camera selected — scan the QR code and start streaming on your phone", 4.0)
                 elif pending_src.startswith("local:"):
                     new_idx = int(pending_src.split(":", 1)[1])
                     rw, rh = state["cur_res"]
@@ -604,9 +604,9 @@ def main() -> int:
                         state["source_label"] = short_nm
                         cv_worker.reset()
                         cam_fps_times.clear()
-                        set_toast(f"Đã chuyển sang {cam_entry['name'] if cam_entry else short_nm}", 3.0)
+                        set_toast(f"Switched to {cam_entry['name'] if cam_entry else short_nm}", 3.0)
                     except RuntimeError as e:
-                        set_toast(f"{e} — giữ lại nguồn cũ", 4.0)
+                        set_toast(f"{e} — keeping the previous source", 4.0)
                         if prev_idx is not None:
                             cap = open_local_camera(prev_idx, rw, rh)
                         state["source_id"] = prev_src
@@ -621,9 +621,9 @@ def main() -> int:
                         state["local_index"] = None
                         cv_worker.reset()
                         cam_fps_times.clear()
-                        set_toast(f"Đã kết nối IP Camera: {url_v}", 3.5)
+                        set_toast(f"IP camera connected: {url_v}", 3.5)
                     except RuntimeError as e:
-                        set_toast(f"{e} — quay lại nguồn cũ", 4.5)
+                        set_toast(f"{e} — returning to previous source", 4.5)
                         rw, rh = state["cur_res"]
                         if prev_idx is not None:
                             cap = open_local_camera(prev_idx, rw, rh)
@@ -637,7 +637,7 @@ def main() -> int:
                 state["pending_res"] = None
                 req_w, req_h = pending_res
                 if state["local_index"] is None or cap is None:
-                    set_toast("Đổi độ phân giải trên điện thoại / app IP Cam khi dùng nguồn mạng", 3.5)
+                    set_toast("Adjust resolution on your phone or IP camera app when using a network source", 3.5)
                 else:
                     prev_w, prev_h = state["cur_res"]
                     cap, actual_w, actual_h, ok_sw = switch_camera_resolution(
@@ -647,29 +647,29 @@ def main() -> int:
                     cv_worker.reset()
                     cam_fps_times.clear()
                     if not ok_sw:
-                        set_toast(f"Không mở được {req_w}×{req_h}, giữ lại {actual_w}×{actual_h}", 3.5)
+                        set_toast(f"Unable to open {req_w}×{req_h}, keeping {actual_w}×{actual_h}", 3.5)
                     elif actual_w == req_w and actual_h == req_h:
-                        set_toast(f"Đã đổi camera sang {actual_w}×{actual_h}", 3.0)
+                        set_toast(f"Camera resolution changed to {actual_w}×{actual_h}", 3.0)
                     else:
-                        set_toast(f"Camera dùng mức gần nhất: {actual_w}×{actual_h} (yêu cầu {req_w}×{req_h})", 4.0)
+                        set_toast(f"Camera uses nearest supported resolution: {actual_w}×{actual_h} (requested {req_w}×{req_h})", 4.0)
 
             # 3. Acquire next frame from active source (Phone Web Server OR Local/URL VideoCapture)
             if state["source_id"] == "phone_web":
                 frame = phone_server.get_latest_frame()
                 if frame is None:
                     placeholder = _make_waiting_frame(
-                        "Dang cho Camera Dien Thoai (/phone)...",
-                        f"Quet ma QR hoac mo: {phone_server.url}",
+                        "Waiting for phone camera (/phone)...",
+                        f"Scan the QR code or open: {phone_server.url}",
                     )
                     if web_server is not None:
-                        web_server.update_cam_frame(placeholder, quality=80)
+                        web_server.update_cam_frame(placeholder, quality=80, capture_available=False)
                         web_server.update_state(
                             {
                                 "active_meme_id": None,
                                 "raw_meme_id": None,
                                 "manual_meme_id": meme_ids[state["manual_idx"]] if 0 <= state["manual_idx"] < len(meme_ids) else None,
                                 "confidence": 0.0,
-                                "reason": f"Đang chờ điện thoại kết nối tới {phone_server.url}...",
+                                "reason": f"Waiting for phone to connect to {phone_server.url}...",
                                 "source": "auto",
                                 "hold_progress": 0.0,
                                 "fps": 0.0,
@@ -739,11 +739,11 @@ def main() -> int:
                     rem = max(0.0, job["prep_end"] - now)
                     banner_overlay = {
                         "phase": "prep",
-                        "title": f"CHUẨN BỊ ({rem:.1f}s) — {target_label}",
+                        "title": f"GET READY ({rem:.1f}s) — {target_label}",
                         "subtitle": (
-                            "Ngồi tự nhiên, không giơ tay..."
+                            "Relax naturally with your hands down..."
                             if job["kind"] == "calibrate"
-                            else "Hãy vào đúng tư thế meme bạn muốn dạy!"
+                            else "Get into the pose you want to train!"
                         ),
                         "progress": 1.0 - rem / 0.9,
                     }
@@ -754,11 +754,11 @@ def main() -> int:
                     total_d = max(job["end_at"] - job["prep_end"], 0.1)
                     banner_overlay = {
                         "phase": "recording",
-                        "title": f"ĐANG GHI MẪU ({len(job['samples'])} khung hình) — {target_label}",
+                        "title": f"RECORDING SAMPLES ({len(job['samples'])} frames) — {target_label}",
                         "subtitle": (
-                            "Ngồi bình thường, nói chuyện hoặc nhìn màn hình..."
+                            "Sit naturally, talk or look at the screen..."
                             if job["kind"] == "calibrate"
-                            else "Giữ nguyên dáng (hơi xoay nhẹ góc tay để học mượt hơn)!"
+                            else "Hold the pose and slightly vary your hand angle for better training."
                         ),
                         "progress": (now - job["prep_end"]) / total_d,
                     }
@@ -767,11 +767,11 @@ def main() -> int:
                     if job["kind"] == "calibrate":
                         with cv_worker.det_lock:
                             detector.personal.set_baseline_from_frames(samples)
-                        set_toast(f"Đã lưu mẫu NEUTRAL ({len(samples)} khung hình)!", 4.0)
+                        set_toast(f"Saved NEUTRAL samples ({len(samples)} frames)!", 4.0)
                     else:
                         with cv_worker.det_lock:
                             cnt = detector.personal.add_recorded_batch(target_id, samples, replace=False)
-                        set_toast(f"Đã học xong '{target_label}' (tổng {cnt} mẫu)!", 4.0)
+                        set_toast(f"Training complete for '{target_label}' (total {cnt} samples)!", 4.0)
                     state["job"] = None
 
             toast = state["toast"] if now < state["toast_until"] else ""
@@ -787,7 +787,7 @@ def main() -> int:
             if web_server is not None:
                 # Stream clean HD webcam (with optional zine debug landmarks) at full native 30 FPS!
                 cam_out = draw_debug_on_cam(frame, result) if state["debug"] else frame
-                web_server.update_cam_frame(cam_out)
+                web_server.update_cam_frame(cam_out, clean_frame=frame if state["debug"] else None)
 
                 sig = result.signals
                 gest_str, gest_active = summarize_debug_gestures(result)
@@ -847,7 +847,7 @@ def main() -> int:
                     snapshots_dir.mkdir(parents=True, exist_ok=True)
                     fname = snapshots_dir / f"meme_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
                     cv2.imwrite(str(fname), snap_img, [cv2.IMWRITE_JPEG_QUALITY, 94])
-                    set_toast(f"Đã lưu ảnh: snapshots/{fname.name}")
+                    set_toast(f"Saved photo: snapshots/{fname.name}")
                     state["save_requested"] = False
             else:
                 rendered = renderer.render(
@@ -869,7 +869,7 @@ def main() -> int:
                     snapshots_dir.mkdir(parents=True, exist_ok=True)
                     fname = snapshots_dir / f"meme_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
                     cv2.imwrite(str(fname), rendered, [cv2.IMWRITE_JPEG_QUALITY, 94])
-                    set_toast(f"Đã lưu ảnh: snapshots/{fname.name}")
+                    set_toast(f"Saved photo: snapshots/{fname.name}")
                     state["save_requested"] = False
 
                 try:
@@ -891,8 +891,8 @@ def main() -> int:
                     cv2.imshow(window_name, display_frame)
                 except cv2.error as e:
                     print(
-                        f"\n[!] Không mở được cửa sổ OpenCV GUI ({e}).\n"
-                        "    Hãy chạy giao diện Web Studio đẹp nhất:\n"
+                        f"\n[!] Could not open OpenCV desktop window ({e}).\n"
+                        "    Launch the web studio instead:\n"
                         "    python3 run.py --web\n",
                         file=sys.stderr,
                     )
@@ -908,9 +908,9 @@ def main() -> int:
                     state["manual_idx"] = -1
                     if state["train_mode"]:
                         state["mode_idx"] = 0
-                        set_toast("BẬT dạy Pose Cá Nhân: [ / ] chọn, SPACE ghi 2s, X xóa, T thoát", 4.5)
+                        set_toast("Personal pose training ON: [ / ] select, SPACE record 2s, X clear, T exit", 4.5)
                     else:
-                        set_toast("Đã quay lại chế độ chạy CV Filter!")
+                        set_toast("Automatic CV matching resumed!")
                 elif key in (ord("p"), ord("P")):
                     state["engine_idx"] = (state["engine_idx"] + 1) % len(ENGINES)
                     detector.detection_mode = ENGINES[state["engine_idx"]]
@@ -921,18 +921,18 @@ def main() -> int:
                     tid = train_targets[state["train_idx"]]
                     with cv_worker.det_lock:
                         detector.personal.clear_class(tid)
-                    set_toast(f"Đã xóa mẫu của '{name_map.get(tid, tid)}'")
+                    set_toast(f"Cleared samples for '{name_map.get(tid, tid)}'")
                 elif key in (ord("n"), ord("N")) and state["train_mode"]:
                     state["train_idx"] = 0
-                    set_toast("Đã chọn NEUTRAL — bấm SPACE ghi 2s")
+                    set_toast("NEUTRAL selected — press SPACE to record for 2s")
                 elif key in (ord("m"), ord("M")):
                     state["mode_idx"] = (state["mode_idx"] + 1) % len(MODES)
-                    set_toast(f"Bố cục: {MODES[state['mode_idx']]}")
+                    set_toast(f"Layout: {MODES[state['mode_idx']]}")
                 elif key in (ord("r"), ord("R")):
                     cur = state["cur_res"]
                     idx = (RES_PRESETS.index(cur) + 1) % len(RES_PRESETS) if cur in RES_PRESETS else 3
                     state["pending_res"] = RES_PRESETS[idx]
-                    set_toast(f"Đang đổi độ phân giải sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                    set_toast(f"Changing resolution to {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
                 elif key in (ord("c"), ord("C")):
                     cams = list_local_cameras(active_index=state["local_index"])
                     state["local_cameras"] = cams
@@ -940,15 +940,15 @@ def main() -> int:
                         ids = [c["id"] for c in cams]
                         nxt = ids[(ids.index(state["source_id"]) + 1) % len(ids)] if state["source_id"] in ids else ids[0]
                         state["pending_source"] = nxt
-                        set_toast(f"Đang chuyển sang {nxt.replace('local:', 'Camera ')}...")
+                        set_toast(f"Switching to {nxt.replace('local:', 'Camera ')}...")
                     else:
-                        set_toast("Chỉ tìm thấy 1 camera cục bộ (dùng Web để nối Camera ĐT)")
+                        set_toast("Only one local camera found (use the web studio to connect a phone)")
                 elif key in (ord("d"), ord("D")):
                     state["debug"] = not state["debug"]
-                    set_toast(f"Debug: {'BẬT' if state['debug'] else 'TẮT'}")
+                    set_toast(f"Debug: {'ON' if state['debug'] else 'OFF'}")
                 elif key in (ord("f"), ord("F")):
                     detector.face_expressions_enabled = not detector.face_expressions_enabled
-                    set_toast(f"Biểu cảm mặt (6 meme): {'BẬT' if detector.face_expressions_enabled else 'TẮT'}")
+                    set_toast(f"Face expressions (6 matches): {'ON' if detector.face_expressions_enabled else 'OFF'}")
                 elif key in (ord("g"), ord("G")):
                     state["guide"] = not state["guide"]
                 elif key in (ord("s"), ord("S")):
@@ -958,17 +958,17 @@ def main() -> int:
                         state["train_idx"] = (state["train_idx"] + 1) % len(train_targets)
                     else:
                         state["manual_idx"] = (state["manual_idx"] + 1) % len(meme_ids)
-                        set_toast(f"Xem trước ({state['manual_idx'] + 1}/{len(meme_ids)}) — bấm 0 về Auto CV")
+                        set_toast(f"Preview ({state['manual_idx'] + 1}/{len(meme_ids)}) — press 0 to resume auto detection")
                 elif key == ord("["):
                     if state["train_mode"]:
                         state["train_idx"] = (state["train_idx"] - 1) % len(train_targets)
                     else:
                         state["manual_idx"] = (state["manual_idx"] - 1) % len(meme_ids)
-                        set_toast(f"Xem trước ({state['manual_idx'] + 1}/{len(meme_ids)}) — bấm 0 về Auto CV")
+                        set_toast(f"Preview ({state['manual_idx'] + 1}/{len(meme_ids)}) — press 0 to resume auto detection")
                 elif key == ord("0"):
                     state["manual_idx"] = -1
                     state["train_mode"] = False
-                    set_toast("Đã quay lại chế độ nhận diện CV tự động")
+                    set_toast("Automatic CV matching resumed")
 
                 if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
                     break

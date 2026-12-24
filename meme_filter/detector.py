@@ -600,7 +600,7 @@ def classify_meme(
     if cups and cup_held:
         best_cup = max(cups, key=lambda c: c.score)
         conf = min(0.99, 0.76 + best_cup.score * 0.22)
-        why = f"YOLO bắt ly đang cầm ({best_cup.label} {best_cup.score:.0%})"
+        why = f"YOLO detected held cup ({best_cup.label} {best_cup.score:.0%})"
         add("hide_the_pain_harold", conf, why)
         return "hide_the_pain_harold", conf, why, candidates
 
@@ -609,7 +609,7 @@ def classify_meme(
     # =========================================================================
     if signals.six_seven_score >= 0.66:
         conf = min(0.98, 0.76 + signals.six_seven_score * 0.22)
-        why = f"2 tay nhấp lên xuống 6-7 ({signals.six_seven_score:.0%})"
+        why = f"Alternating hand motion 6-7 ({signals.six_seven_score:.0%})"
         add("six_seven_kid", conf, why)
         return "six_seven_kid", conf, why, candidates
 
@@ -704,8 +704,8 @@ def classify_meme(
 
     if hands_near_head:
         conf = min(0.98, 0.86 + max(jaw_open, mouth_funnel) * 0.12)
-        extra = f" + há miệng ({jaw_open:.2f})" if jaw_open >= 0.25 else ""
-        add("shocked_black_guy", conf, f"2 tay ôm sát 2 bên đầu{extra}")
+        extra = f" + open mouth ({jaw_open:.2f})" if jaw_open >= 0.25 else ""
+        add("shocked_black_guy", conf, f"Both hands at sides of head{extra}")
 
     # Absolute Cinema: both hands raised high (at/above chin level) & spread wide apart
     cinema_hit = False
@@ -726,7 +726,7 @@ def classify_meme(
         if both_high and both_open and sep_x > min_sep and not_hugging_head:
             cinema_hit = True
             conf = min(0.98, 0.86 + min(sep_x, 0.6) * 0.18)
-            add("absolute_cinema", conf, f"2 tay giơ cao dang rộng (sep={sep_x:.2f})")
+            add("absolute_cinema", conf, f"Both hands raised and spread (sep={sep_x:.2f})")
 
     if not cinema_hit and pose is not None and len(pose.landmarks) > POSE_RIGHT_WRIST:
         ls, rs = pose.landmarks[POSE_LEFT_SHOULDER], pose.landmarks[POSE_RIGHT_SHOULDER]
@@ -736,7 +736,7 @@ def classify_meme(
             wrist_sep = abs(lw[0] - rw[0])
             wrists_high = lw[1] < ls[1] + 0.02 and rw[1] < rs[1] + 0.02
             if wrists_high and wrist_sep > shoulder_w * 1.50 and not hands_near_head:
-                add("absolute_cinema", 0.84, "2 tay giơ cao ngang vai (Pose Full)")
+                add("absolute_cinema", 0.84, "Both hands raised to shoulders (Pose Full)")
 
     # Trade Offer: both hands clasped close together in front of chest/chin
     if len(hands) >= 2:
@@ -746,7 +746,7 @@ def classify_meme(
         avg_palm = (h0.palm_size + h1.palm_size) * 0.5
         below_nose = face is None or (h0.palm_center[1] > face.nose[1] and h1.palm_center[1] > face.nose[1])
         if below_nose and (palm_d < avg_palm * 1.35 or tip_d < avg_palm * 0.88):
-            add("trade_offer", 0.90, "Chắp 2 bàn tay trước ngực")
+            add("trade_offer", 0.90, "Palms together in front of chest")
 
     # Khaby Lame: both open palms held lower below chin, spaced apart (paused while actively pumping 6-7)
     if len(hands) >= 2 and signals.six_seven_score < 0.35:
@@ -757,7 +757,7 @@ def classify_meme(
         both_lower = h0.palm_center[1] > low_y and h1.palm_center[1] > low_y
         both_open = h0.is_open_palm and h1.is_open_palm
         if both_lower and both_open and sep_x > avg_palm * 1.50:
-            add("khaby_lame", 0.86, "Xòe 2 lòng bàn tay thấp trước ngực")
+            add("khaby_lame", 0.86, "Both palms open below chest")
 
     # Disappointed Cricket Fan: elbows flared wide, wrists tucked inward at waist/hips
     if pose is not None and len(pose.landmarks) > POSE_RIGHT_WRIST:
@@ -777,7 +777,7 @@ def classify_meme(
                 if lh[2] > 0.55 and rh[2] > 0.55 and lh[1] < 1.05 and rh[1] < 1.05:
                     hips_ok = (lw[1] <= lh[1] + 0.12) and (rw[1] <= rh[1] + 0.12)
             if wrists_below_shoulders and wrists_below_elbows and elbows_flared and hips_ok and smile_delta < 0.35:
-                add("disappointed_fan", 0.88, "2 tay chống hông (Pose Full)")
+                add("disappointed_fan", 0.88, "Hands on hips (Pose Full)")
 
     if candidates:
         candidates.sort(key=lambda x: x[1], reverse=True)
@@ -818,7 +818,7 @@ def classify_meme(
                 and in_temple_band
             ):
                 conf = min(0.97, 0.85 + max(0.0, (0.36 - d_temple) / 0.36) * 0.12)
-                add("roll_safe", conf, f"Ngón trỏ chạm thái dương (d={d_temple:.2f}fw)")
+                add("roll_safe", conf, f"Index finger touching temple (d={d_temple:.2f}fw)")
 
             # Shushing Face vs Thinking Monkey (strict aspect-corrected proximity to lips/chin)
             d_mouth_center = d_fw(tip, face.mouth_center)
@@ -837,7 +837,7 @@ def classify_meme(
                 and centered_on_lips
                 and in_lips_band
             ):
-                add("shushing", 0.92, f"Ngón trỏ dựng đứng chạm môi ({h.index_angle_deg:.0f}°)")
+                add("shushing", 0.92, f"Index finger vertically touching lips ({h.index_angle_deg:.0f}°)")
             elif (
                 (h.is_index_only or (h.index_extended and not h.pinky_extended and not h.ring_extended))
                 and (not h.is_peace_sign)
@@ -847,7 +847,7 @@ def classify_meme(
                 and in_chin_band
                 and (h.index_angle_deg >= 24.0 or not centered_on_lips or d_chin < d_mouth_center)
             ):
-                add("thinking_monkey", 0.88, f"Ngón trỏ chạm khóe miệng/cằm ({h.index_angle_deg:.0f}°)")
+                add("thinking_monkey", 0.88, f"Index finger touching mouth/chin ({h.index_angle_deg:.0f}°)")
 
     if candidates:
         candidates.sort(key=lambda x: x[1], reverse=True)
@@ -863,19 +863,19 @@ def classify_meme(
             continue
 
         if h.is_ok_pinch:
-            add("one_does_not_simply", 0.91, f"Chụm ngón cái + trỏ OK (ratio={h.pinch_ratio:.2f})")
+            add("one_does_not_simply", 0.91, f"Thumb and index finger forming OK sign (ratio={h.pinch_ratio:.2f})")
         if h.is_peace_sign:
             ml_s = h.ml_gesture_scores.get("Victory", 0.0)
             tag = f"ML Victory {ml_s:.0%}" if ml_s >= 0.55 else "Peace Sign"
-            add("peace_out", max(0.90, ml_s), f"Giơ 2 ngón chữ V ({tag})")
+            add("peace_out", max(0.90, ml_s), f"Give a peace sign ({tag})")
         if h.is_thumbs_up:
             ml_s = h.ml_gesture_scores.get("Thumb_Up", 0.0)
             tag = f"ML Thumb_Up {ml_s:.0%}" if ml_s >= 0.55 else "Thumbs Up"
-            add("thumbs_up_cat", max(0.92, ml_s), f"Giơ ngón cái ({tag})")
+            add("thumbs_up_cat", max(0.92, ml_s), f"Thumbs up ({tag})")
         if h.is_closed_fist and h.palm_center[1] < 0.82:
             ml_s = h.ml_gesture_scores.get("Closed_Fist", 0.0)
             tag = f"ML Fist {ml_s:.0%}" if ml_s >= 0.55 else "Fist Pump"
-            add("success_kid", max(0.87, ml_s), f"Nắm chặt nắm đấm ({tag})")
+            add("success_kid", max(0.87, ml_s), f"Clenched fist ({tag})")
         if h.is_index_only:
             away_from_face = (
                 face is None
@@ -883,7 +883,7 @@ def classify_meme(
                 or not hand_at_face_plane(h, max_palm_ratio=0.74, max_forward_m=0.24)
             )
             if away_from_face:
-                add("leo_pointing", 0.87, "Chỉ ngón trỏ về phía trước")
+                add("leo_pointing", 0.87, "Index finger pointing forward")
 
     if candidates:
         candidates.sort(key=lambda x: x[1], reverse=True)
@@ -896,7 +896,7 @@ def classify_meme(
     # =========================================================================
     if face_expressions_enabled and face is not None and len(hands) == 0:
         if signals.is_talking:
-            return None, 0.0, "Đang nói chuyện (tạm khóa meme biểu cảm mặt)...", []
+            return None, 0.0, "Speaking (face expression matching paused)...", []
 
         fx = signals.face_expr
         has_emo = fx is not None and fx.has_emotion
@@ -946,7 +946,7 @@ def classify_meme(
         )
         if close_zoom and megamind_brow and jaw_open < 0.14 and pitch_delta <= 8.0:
             conf = min(0.95, 0.80 + max(0.0, zoom_ratio - 1.25) * 0.25)
-            add("megamind_no_bitches", conf, f"Ghé sát cam ({zoom_ratio:.2f}x) + nhướn mày")
+            add("megamind_no_bitches", conf, f"Leaning close to camera ({zoom_ratio:.2f}x) + raised eyebrows")
 
         # 6.2 The Rock Eyebrow Raise: strong unilateral brow asymmetry + LibreFace AU1/AU4 tension + non-happy
         rock_au_ok = (not has_au) or (
@@ -963,7 +963,7 @@ def classify_meme(
         ):
             conf = min(0.96, 0.78 + brow_asym * 0.35 + (0.05 if au1_p >= 0.50 else 0.0))
             au_tag = f"AU1={au1_p:.2f} AU4={au4_p:.2f}" if has_au else f"asym={brow_asym:.2f}"
-            add("the_rock_eyebrow", conf, f"Nhướn 1 bên lông mày ({au_tag})")
+            add("the_rock_eyebrow", conf, f"Raise one eyebrow ({au_tag})")
 
         # 6.3 IShowSpeed (Trying Not to Laugh): eyes squeezed shut + cheek/lid tightener (AU6/AU7) + suppressed lips
         eyes_shut_sustain = (blink_l >= 0.56 and blink_r >= 0.56 and signals.eyes_closed_duration >= 0.24)
@@ -978,7 +978,7 @@ def classify_meme(
         if (eyes_shut_sustain or eyes_squint_hard) and lips_suppressed and jaw_open < 0.10 and speed_au_ok and speed_emo_ok:
             conf = min(0.95, 0.80 + (au7_p * 0.10 if has_au else 0.06))
             au_tag = f"AU7={au7_p:.2f} AU6={au6_p:.2f}" if has_au else "squint+pucker"
-            add("speed_trying_not_to_laugh", conf, f"Nhắm/nheo mắt + bậm môi nhịn cười ({au_tag})")
+            add("speed_trying_not_to_laugh", conf, f"Squinting and pressing lips together ({au_tag})")
 
         # 6.4 Surprised Pikachu: steady O-mouth + raised brows + Option 1 Surprise/Fear + Option 2 AU1/AU2/AU5
         pika_brow = (
@@ -990,7 +990,7 @@ def classify_meme(
         if jaw_delta >= 0.24 and jaw_open >= 0.26 and pika_brow and pika_emo_ok and pika_au_ok:
             conf = min(0.96, 0.76 + (emo_surp + emo_fear) * 0.16 + min(jaw_open, 0.6) * 0.12)
             tag = f"{fx.top_emotion} {fx.top_emotion_score:.0%}, AU5={au5_i:.1f}" if (has_emo and has_au) else f"jaw={jaw_open:.2f}"
-            add("surprised_pikachu", conf, f"Há miệng chữ O ngạc nhiên ({tag})")
+            add("surprised_pikachu", conf, f"Surprised O-shaped mouth ({tag})")
 
         # 6.5 Monkey Puppet (Side Eye): straight head + extreme lateral eye gaze (iris + blendshape)
         gaze_bs_strong = max(gaze_l_d, gaze_r_d) >= 0.34 and max(eye_look_left, eye_look_right) >= 0.46
@@ -1003,9 +1003,9 @@ def classify_meme(
             and jaw_open < 0.12
             and ((not has_emo) or emo_hap < 0.55)
         ):
-            side = "trái" if (eye_look_left > eye_look_right) else "phải"
+            side = "left" if (eye_look_left > eye_look_right) else "right"
             conf = min(0.94, 0.78 + max(max(gaze_l_d, gaze_r_d), iris_delta) * 0.25)
-            add("monkey_puppet", conf, f"Liếc mắt mạnh sang {side} (iris={iris_delta:.2f})")
+            add("monkey_puppet", conf, f"Strong eye glance to the {side} (iris={iris_delta:.2f})")
 
         # 6.6 Just a Chill Guy: calm closed-lip smirk (strictest EmotiEffLib + LibreFace AU12/AU14 consensus)
         chill_lips_closed = jaw_open < 0.08 and ((not has_au) or (au25_i < 0.60 and au26_i < 0.50))
@@ -1036,14 +1036,14 @@ def classify_meme(
         ):
             conf = min(0.92, 0.75 + min(smile_delta, 0.4) * 0.22 + (0.06 if au12_p >= 0.55 else 0.0))
             tag = f"V={valence:+.2f} AU12={au12_p:.2f}" if (has_emo and has_au) else f"smirk={smile_delta:.2f}"
-            add("chill_guy", conf, f"Cười mỉm khép môi bình thản ({tag})")
+            add("chill_guy", conf, f"Relaxed closed-lip smile ({tag})")
 
         if candidates:
             candidates.sort(key=lambda x: x[1], reverse=True)
             top = candidates[0]
             return top[0], top[1], top[2], candidates
 
-    return None, 0.0, "Đang chờ tạo dáng tay / cơ thể / cầm ly / biểu cảm mặt...", []
+    return None, 0.0, "Waiting for a hand, body, cup or facial-expression pose...", []
 
 
 class SpeechMotionTracker:
@@ -1241,7 +1241,7 @@ class MemeSmoother:
 
         self.active_id: str | None = None
         self.active_conf: float = 0.0
-        self.active_reason: str = "Đang chờ tạo dáng..."
+        self.active_reason: str = "Waiting for a pose..."
         self.active_source: str = "auto"
         self.last_active_seen: float = 0.0
         self.pending_id: str | None = None
@@ -1276,7 +1276,7 @@ class MemeSmoother:
             if self.active_id is not None and (now - self.last_active_seen) > active_grace:
                 self.active_id = None
                 self.active_conf = 0.0
-                self.active_reason = "Đang chờ tạo dáng..."
+                self.active_reason = "Waiting for a pose..."
                 self.active_source = "auto"
             return self.active_id, self.active_conf, self.active_reason, 0.0, self.active_source
 
@@ -1653,7 +1653,7 @@ class MemeDetector:
 
         raw_id: str | None = None
         raw_conf = 0.0
-        raw_reason = "Đang chờ tạo dáng..."
+        raw_reason = "Waiting for a pose..."
         candidates: list[tuple[str, float, str]] = []
         src = "auto"
 
@@ -1684,7 +1684,7 @@ class MemeDetector:
                 and self.personal.sample_count(NEUTRAL_CLASS) >= 8
             ):
                 # Suppress auto rule for personally re-taught meme when personal ML rejected it!
-                auto_id, auto_conf, auto_reason = None, 0.0, "Đang chờ tạo dáng..."
+                auto_id, auto_conf, auto_reason = None, 0.0, "Waiting for a pose..."
             raw_id, raw_conf, raw_reason, candidates = auto_id, auto_conf, auto_reason, auto_cands
             src = "auto"
 

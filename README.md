@@ -1,84 +1,71 @@
-# Meme Booth — Real-Time Computer Vision Automatic Meme Filter (V3)
+# Meme Booth Studio — English Edition
 
-Ứng dụng **Computer Vision** thời gian thực tự động nhận diện **21 meme** (15 tư thế tay, cơ thể & cầm ly + 6 biểu cảm khuôn mặt) qua webcam máy tính hoặc **camera điện thoại** theo phong cách **Indie Zine / Instant Photo Booth**, tối ưu chạy **30 FPS Full HD** hoàn toàn trên CPU.
+A local, interactive photo booth built on Minh Tran’s CV Meme Booth project. The upgraded web studio combines computer-vision pose matching with a guest-ready photo workflow.
 
-![Meme Booth Web Studio V3 — Chế độ Chia đôi nhận diện tự động](docs/screenshots/web-booth.png)
+## Quick start on Mac (Intel or Apple Silicon)
 
-## Ảnh demo
+1. Extract the ZIP into Downloads and open the extracted folder.
+2. Open Terminal in that folder (or type `cd ` and drag the folder into Terminal).
+3. Run:
 
-### Danh mục 21 meme (15 tư thế tay/cơ thể/cầm ly + 6 biểu cảm mặt)
-![Bảng 21 meme Meme Booth V3](docs/screenshots/pose-guide-21.jpg)
+   ```sh
+   python3 run.py --setup-only
+   python3 run.py
+   ```
 
-### Bộ chọn nguồn Camera & 3 chế độ dùng Camera Điện Thoại
-![Bộ chọn nguồn Camera và cài đặt tự động USB Android theo distro Linux](docs/screenshots/camera-picker.png)
+The launcher uses a project-local Python 3.12 environment if needed. Python 3.15 is not supported by this project's pinned dependencies; you do not need to downgrade your system Python. If no compatible Python/uv is installed, the launcher asks before running the official uv installer. You can instead install uv yourself from its official website (https://docs.astral.sh/uv/) before running the setup.
 
-### Chế độ Góc màn hình (PiP) & Khung xương Debug (MediaPipe + YOLO11n + EmotiEffLib + LibreFace AU)
-![Chế độ Góc màn hình và Khung xương Debug V3](docs/screenshots/pip-debug.jpg)
+First-time setup downloads dependencies and eight AI model files, so internet access and disk space are required. No Node.js/npm or FFmpeg installation is required for this app. The 21 reference images and English catalog are bundled; setup does not download missing reference art.
 
-## Tính năng nổi bật
+Once launched, open **http://127.0.0.1:8765** if your browser does not open automatically. Allow camera access for Terminal or your Python app in **System Settings → Privacy & Security → Camera** if requested. Quit other applications using the webcam. Stop the booth in Terminal with Ctrl+C.
 
-- **21 meme chọn lọc đa tín hiệu (chống báo nhầm bằng hình học 3D & khóa nói chuyện):**
-  - **2 tay, chuyển động & toàn thân:** Absolute Cinema, Shocked Black Guy, Trade Offer, Khaby Lame, **6-7 Kid** (bắt chuyển động 2 tay nhấp lên–xuống ngược pha kèm chống nhòe bằng Pose wrists), Disappointed Cricket Fan.
-  - **1 tay & tay + mặt (kiểm tra độ sâu 3D tách tay với mặt):** Thinking Monkey, Shushing Face, Roll Safe, Thumbs Up Cat, Peace Out, Success Kid, Leonardo DiCaprio Pointing, One Does Not Simply.
-  - **Vật thể (YOLO11n ONNX):** Hide the Pain Harold (chỉ kích hoạt khi **đang cầm ly/cốc nước**, bỏ qua ly đặt trên bàn).
-  - **6 biểu cảm khuôn mặt (có nút bật/tắt riêng `Biểu cảm mặt` / phím `F`):** The Rock Eyebrow Raise, Monkey Puppet (Side Eye), Surprised Pikachu, IShowSpeed (Nhịn Cười), Megamind Peeking, Just a Chill Guy — kết hợp **EmotiEffLib ONNX** (8 cảm xúc + Valence/Arousal), **LibreFace 2.0 FACS Action Units ONNX**, **Iris Gaze** và **Speech Motion Gate** (tự khóa meme mặt khi đang nói chuyện).
-- **Kiến trúc CV lai V3 chạy 30 FPS trên CPU (không cần GPU rời):**
-  - 8 model gọn nhẹ chạy thuần ONNXRuntime / MediaPipe: `FaceLandmarker`, `GestureRecognizer`, `PoseLandmarker Full`, `YOLO11n`, `EmotiEffLib` (`enet_b0_8_va_mtl.onnx`), và 3 nhánh `LibreFace AU` (`encoder` / `intensity` / `presence`).
-  - Tách luồng đọc camera (`AsyncCVWorker`), chạy nền không chặn cho YOLO & Face Expression, tự mở khóa 30 FPS cho webcam Linux V4L2 (`BUFFERSIZE=2`, `exposure_dynamic_framerate=0`) và luồng `/cam.mjpg` đẩy theo sự kiện.
-  - **Personal Few-Shot Learning (512-dim AU Embedding):** dạy máy học đúng dáng tay hoặc biểu cảm của riêng bạn chỉ trong 2 giây + hiệu chuẩn trạng thái bình thường (`Hiệu chuẩn 2s`).
-- **Bộ chọn nguồn Camera & 3 chế độ dùng Camera Điện Thoại:**
-  - **Webcam cục bộ:** tự động lọc đúng thiết bị thật (loại bỏ node metadata V4L2), đổi nguồn nóng & đổi độ phân giải trực tiếp (`360p` → `1080p Full HD` + nhập `Rộng × Cao` tùy chỉnh).
-  - **Cách A — Dán URL IP/RTSP:** hỗ trợ trực tiếp luồng `http://...` / `rtsp://...` từ IP Webcam, DroidCam, OBS.
-  - **Cách B — Quét QR mở trình duyệt ĐT (iPhone & Android, không cần cài app):** tự sinh chứng chỉ HTTPS cục bộ + mã QR ngay trong app (`https://<IP-LAN>:8766/phone`), có nút đổi cam trước/sau và chọn độ phân giải trên điện thoại.
-  - **Cách C — USB Android 12+ → Linux (`scrcpy` + `v4l2loopback`):** tự nhận diện distro Linux (**Arch / CachyOS / Manjaro / EndeavourOS**, **Ubuntu / Debian / Mint / Pop!_OS**, **Fedora / Nobara**, **RHEL / Rocky / AlmaLinux**, **openSUSE**, **Void**, **Alpine**) và hỗ trợ cài đặt gói + nạp cam ảo 1 chạm ngay trong giao diện web hoặc qua [`scripts/android_usb_cam.sh`](scripts/android_usb_cam.sh).
-- **Giao diện Zine Photo Booth đồng bộ Web & Desktop:**
-  - Ưu tiên mở **Web Booth** (`http://127.0.0.1:8765`), hỗ trợ cửa sổ App không viền (`--app`) và cửa sổ OpenCV Desktop (`--desktop`), với 3 bố cục: **Chia đôi**, **Góc màn hình (PiP)**, **Toàn màn hình**.
+If a compatible dependency wheel is not available on your Mac, use the error output to troubleshoot rather than upgrading all Homebrew packages. The original project targets 64-bit Python 3.11–3.12; model/dependency availability varies by platform.
 
-## Khởi chạy nhanh (Windows / Linux / macOS)
+## How to use the studio
 
-Bộ 21 ảnh meme đã được đóng gói sẵn trong `memes/`. Các script khởi chạy sẽ **tự động cài đặt môi trường Python 3.12 (`.venv`), thư viện và 8 model AI** ở lần chạy đầu tiên rồi tự mở Web Booth trên trình duyệt:
+- Choose a webcam, camera resolution and detection engine at the top.
+- Enter an optional event/company name. Guest mode defaults to neutral pose names and does not display the bundled reference artwork. Meme reference demo is an optional separate view.
+- Pick a pose or expression; hold it briefly until matched. You can preview, train for two seconds, calibrate neutral posture, and filter or search the pose catalog.
+- Select **Take photo**, wait for the three-second countdown, then download the original JPEG or a 750 × 1050 px trading-card PNG. The card uses the guest's actual portrait, neutral pose label and optional event name. A close-up card crop is intentional. Retake as needed.
+- Photos are not automatically written by the web capture flow; the browser handles downloadable files. The desktop snapshot shortcut retains the original on-disk snapshot functionality.
+- Guest mode applies to the web studio. The original native OpenCV desktop interface is a demo and can still show reference artwork.
 
-- **Windows:** double-click `run.bat` (hoặc chạy `run.bat` trong Terminal)
-- **macOS:** double-click `run.command` hoặc chạy `./run.sh`
-- **Linux:** chạy `./run.sh` (hoặc `python3 run.py`)
+## Phone camera
 
-### Các tùy chọn dòng lệnh
+Choose Camera → Phone · QR, then use **Use phone camera**. Scan the local HTTPS QR code with your phone on the same trusted Wi-Fi network. Confirm that the address shown is the booth computer; the built-in local HTTPS certificate is self-signed. Allow camera access and tap Start streaming camera. Use Stop streaming before closing the page. Stop the phone server from the booth when finished. Never expose this server to the public internet or an untrusted network. macOS can also use Continuity Camera if available.
 
-```bash
-python3 run.py                                      # Mặc định: mở Web Booth trên trình duyệt
-python3 run.py --app                                # Mở cửa sổ App riêng không viền (Chrome/Edge)
-python3 run.py --desktop                            # Mở cửa sổ Desktop OpenCV
-python3 run.py --no-open                            # Chạy server Web không tự mở trình duyệt
-python3 run.py --width 1920 --height 1080           # Chỉ định độ phân giải webcam khởi đầu
-python3 run.py --camera 2                           # Chọn chỉ số webcam cục bộ khởi đầu
-python3 run.py --camera-url http://192.168.1.50:8080/video  # Mở trực tiếp luồng IP/RTSP
-python3 run.py --phone-port 8766                    # Đổi cổng HTTPS cho Camera ĐT (/phone)
-python3 run.py --no-face-memes                      # Chỉ dùng 15 meme tay/cơ thể/cầm ly
-python3 run.py --debug                              # Hiện khung xương, cử chỉ, cảm xúc, AU & khung YOLO
-python3 run.py --setup-only                         # Chỉ cài đặt dependencies & 8 model AI (tải lại ảnh nếu thiếu)
+The Android USB/scrcpy option is Linux-only; it is not the required setup on Mac.
+
+## Other commands
+
+```sh
+python3 run.py --help
+python3 run.py --no-open
+python3 run.py --app
+python3 run.py --desktop
+python3 run.py --port 8877
 ```
 
-### Mẹo dùng Camera Điện Thoại
+The local studio is a Python camera/CV application, not a static Vercel website. Keep its computer running while using it.
 
-- **Cách B (QR Web `/phone`):** Đảm bảo PC và điện thoại cùng mạng Wi-Fi (tạm tắt VPN/WARP nếu đang bật). Nếu máy bật firewall (như `ufw`), chỉ cần mở riêng cổng TCP `8766` cho mạng LAN:
-  ```bash
-  sudo ufw allow in from 192.168.1.0/24 to any port 8766 proto tcp
-  ```
-  Khi trình duyệt điện thoại báo chứng chỉ tự ký, chọn **Nâng cao → Tiếp tục** 1 lần rồi bấm **Bật & phát camera về PC**.
-- **Cách C (USB Android 12+ → Linux):** Bật **USB Debugging** trên điện thoại, cắm cáp USB, sau đó bấm nút **`Cài gói (...)`** / **`Bật USB Cam`** ngay trong menu **Nguồn Camera → URL & USB**, hoặc chạy độc lập:
-  ```bash
-  ./scripts/android_usb_cam.sh --install   # Tự nhận distro & cài scrcpy (>=2.2), adb, v4l2loopback
-  ./scripts/android_usb_cam.sh front 1280x720 10
-  ```
+## What's inside
 
-## Kiểm thử
+- MediaPipe gesture, face and body landmarks
+- YOLO cup detection, ONNX facial-expression models and personal pose training
+- Hybrid / automatic / personal detection modes
+- 21 English pose descriptions; search and category filters
+- Three display layouts, responsive camera controls and phone-streaming interface
+- Countdown capture, preview, retake and local JPEG / PNG downloads
+- Local-only server default, snapshot freshness checks and basic cross-origin control protection
 
-```bash
-python3 run.py --setup-only
-.venv/bin/python tests/test_detector.py          # Linux/macOS
-.venv\Scripts\python.exe tests/test_detector.py  # Windows
-```
+## Privacy, licensing and event readiness
 
-## License
+The original code is MIT-licensed; see LICENSE. Its original author is Minh Tran. The bundled meme pictures are third-party reference material, not automatically licensed by the source code license. Use your own licensed artwork or guest portrait mode for event workflows; verify rights and permissions for the reference images and each downloaded AI model before commercial deployment. No permissions or commercial license are implied. Ask guests for consent before camera processing and provide a clear way to decline. Avoid storing personal pose profiles across guests; remove any saved profile files after an event if no longer needed.
 
-Mã nguồn được phát hành theo giấy phép [MIT License](LICENSE). Các hình ảnh meme minh họa trong thư mục `memes/` thuộc bản quyền của các chủ sở hữu tương ứng và chỉ được đính kèm phục vụ mục đích cá nhân, học tập và minh họa.
+The pose/confidence values are pattern matches, not measurements of actual thoughts or emotions. This is for entertainment only. A guest can take a photo without a successful match. The phone server is intended for trusted local networks, not multi-tenant or internet deployment.
+
+The exported card is a digital image, not a printer driver. Verify the actual print size, bleed and material requirements in your production software. No automatic printer integration, cloud gallery, QR sharing or payment system has been added.
+
+## Validation
+
+See TESTING.md for the checks performed and real-device verification steps.

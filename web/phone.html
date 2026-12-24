@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <!-- Meme Booth — Mobile Phone Camera Streamer (Direction B Zine Photo Booth) -->
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Meme Booth — Camera Điện Thoại</title>
+  <title>Meme Booth Studio — Phone Camera</title>
   <style>
     :root {
-      --paper: #F4EFE2;
+      --paper: #f7edf0;
       --sheet: #FFFDF7;
       --ink: #141414;
       --muted: #4B4A45;
-      --cobalt: #1D4ED8;
-      --lemon: #FACC15;
+      --cobalt: #a32368;
+      --lemon: #EB5EA0;
       --rec: #E11D48;
       --ok: #15803D;
     }
@@ -151,7 +151,7 @@
 <body>
   <div class="wrap">
     <header class="top">
-      <div class="brand"><span class="dot" id="led"></span>Meme Booth · ĐT</div>
+      <div class="brand"><span class="dot" id="led"></span>Meme Booth · Phone</div>
       <span class="mono" id="fpsTag">0 fps</span>
     </header>
 
@@ -162,17 +162,17 @@
       </div>
 
       <div class="controls">
-        <button class="btn btn-start" id="btnToggle">Bật &amp; phát camera về PC</button>
-        <button class="btn" id="btnFlip">Đổi Trước / Sau</button>
-        <select id="resSel" aria-label="Chất lượng gửi">
-          <option value="640x360">640×360 (Nhanh)</option>
-          <option value="960x540" selected>960×540 (Cân bằng)</option>
+        <button class="btn btn-start" id="btnToggle">Start streaming camera</button>
+        <button class="btn" id="btnFlip">Flip camera</button>
+        <select id="resSel" aria-label="Stream quality">
+          <option value="640x360">640×360 (Fast)</option>
+          <option value="960x540" selected>960×540 (Balanced)</option>
           <option value="1280x720">1280×720 (HD)</option>
         </select>
       </div>
 
       <div class="status" id="statusText">
-        Bấm <strong>Bật &amp; phát camera về PC</strong> để dùng điện thoại làm webcam cho Meme Booth.
+        Tap <strong>Start streaming camera</strong> to use your phone as the booth webcam.
       </div>
       <div class="err" id="errBox"></div>
     </section>
@@ -196,6 +196,7 @@
 
       let stream = null;
       let running = false;
+      let generation = 0;
       let facingMode = "user";
       let sentCount = 0;
       let fpsWindowStart = performance.now();
@@ -207,6 +208,7 @@
       }
 
       function stopStream() {
+        generation++;
         running = false;
         if (stream) {
           stream.getTracks().forEach((t) => t.stop());
@@ -214,44 +216,48 @@
         }
         video.srcObject = null;
         led.classList.remove("live");
-        btnToggle.textContent = "Bật & phát camera về PC";
+        btnToggle.textContent = "Start streaming camera";
         btnToggle.className = "btn btn-start";
         fpsTag.textContent = "0 fps";
-        statusText.textContent = "Đã dừng phát camera.";
+        statusText.textContent = "Camera stream stopped.";
         memeBanner.classList.remove("show");
       }
 
       async function startStream() {
         showErr("");
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          showErr("Trình duyệt chặn mở camera trên kết nối không phải HTTPS. Hãy mở link https:// từ mã QR trên PC.");
+          showErr("The browser requires HTTPS for camera access. Open the HTTPS link from the QR code on the booth computer.");
           return;
         }
         stopStream();
+        const ticket = generation;
         const [w, h] = resSel.value.split("x").map(Number);
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
+          const nextStream = await navigator.mediaDevices.getUserMedia({
             video: { facingMode, width: { ideal: w }, height: { ideal: h } },
             audio: false,
           });
+          if (ticket !== generation) { nextStream.getTracks().forEach(t=>t.stop()); return; }
+          stream = nextStream;
           video.srcObject = stream;
           video.classList.toggle("mirror", facingMode === "user");
           await video.play();
+          if (ticket !== generation) return;
           running = true;
           sentCount = 0;
           fpsWindowStart = performance.now();
           led.classList.add("live");
-          btnToggle.textContent = "Dừng phát camera";
+          btnToggle.textContent = "Stop streaming";
           btnToggle.className = "btn btn-stop";
-          statusText.textContent = `Đang phát ${video.videoWidth || w}×${video.videoHeight || h} về PC...`;
-          pumpLoop();
+          statusText.textContent = `Streaming ${video.videoWidth || w}×${video.videoHeight || h} to the booth...`;
+          pumpLoop(ticket);
         } catch (e) {
-          showErr("Không mở được camera điện thoại: " + (e && e.message ? e.message : e));
+          showErr("Unable to access phone camera: " + (e && e.message ? e.message : e));
         }
       }
 
-      async function pumpLoop() {
-        while (running) {
+      async function pumpLoop(ticket) {
+        while (running && ticket === generation) {
           const t0 = performance.now();
           const vw = video.videoWidth;
           const vh = video.videoHeight;
@@ -266,17 +272,17 @@
             }
             ctx.drawImage(video, 0, 0, cw, ch);
             const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
-            if (blob && running) {
+            if (blob && running && ticket === generation) {
               try {
                 const res = await fetch("/phone/frame", {
                   method: "POST",
                   headers: { "Content-Type": "image/jpeg" },
                   body: blob,
                 });
-                if (res.ok) {
+                if (res.ok && ticket === generation) {
                   const data = await res.json();
                   if (data.active_meme_name) {
-                    memeBanner.textContent = `Đang hiện: ${data.active_meme_name}`;
+                    memeBanner.textContent = "Pose detected!";
                     memeBanner.classList.add("show");
                   } else {
                     memeBanner.classList.remove("show");
@@ -290,7 +296,7 @@
                   }
                 }
               } catch (_) {
-                statusText.textContent = "Mất kết nối tạm thời với PC, đang thử lại...";
+                statusText.textContent = "Connection lost; retrying...";
               }
             }
           }

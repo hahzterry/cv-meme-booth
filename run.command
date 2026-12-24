@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launcher 1-click cho macOS Finder (double-click de tu cai dat & mo Meme Booth Web)
+# One-click macOS Finder launcher (double-click to install and open the web studio)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

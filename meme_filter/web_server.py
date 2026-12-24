@@ -40,17 +40,25 @@ class WebStreamServer:
         self._frame_cond = threading.Condition(self._lock)
         self._frame_seq: int = 0
         self._latest_cam_jpg: bytes | None = None
+        self._snapshot_jpg: bytes | None = None
+        self._snapshot_at = 0.0
         self._latest_state_json: str = "{}"
         self._running = False
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
-    def update_cam_frame(self, bgr_frame: np.ndarray, quality: int = 82):
+    def update_cam_frame(self, bgr_frame: np.ndarray, quality: int = 90, *, capture_available: bool = True, clean_frame: np.ndarray | None = None):
         ok, buf = cv2.imencode(".jpg", bgr_frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
         if ok:
             raw = buf.tobytes()
+            snapshot = raw if capture_available else None
+            if capture_available and clean_frame is not None:
+                clean_ok, clean_buf = cv2.imencode(".jpg", clean_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+                snapshot = clean_buf.tobytes() if clean_ok else None
             with self._frame_cond:
                 self._latest_cam_jpg = raw
+                self._snapshot_jpg = snapshot
+                self._snapshot_at = time.monotonic() if snapshot else 0.0
                 self._frame_seq += 1
                 self._frame_cond.notify_all()
 
@@ -73,6 +81,9 @@ class WebStreamServer:
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", cache)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -87,6 +98,14 @@ class WebStreamServer:
                     return
                 if path == "/app.js":
                     self._send_bytes((parent.web_dir / "app.js").read_bytes(), "application/javascript; charset=utf-8")
+                    return
+                if path == "/api/snapshot.jpg":
+                    with parent._lock:
+                        data = parent._snapshot_jpg if time.monotonic() - parent._snapshot_at < 3.0 else None
+                    if data is None:
+                        self.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "No recent camera frame")
+                    else:
+                        self._send_bytes(data, "image/jpeg", cache="no-store, private")
                     return
                 if path == "/api/catalog":
                     data = json.dumps(parent.catalog, ensure_ascii=False).encode("utf-8")
@@ -153,6 +172,7 @@ class WebStreamServer:
                                 if not parent._running:
                                     break
                                 if parent._latest_cam_jpg is None:
+                                    parent._frame_cond.wait(timeout=0.5)
                                     continue
                                 if parent._frame_seq == last_seq and sent_count != 1:
                                     continue
@@ -174,11 +194,27 @@ class WebStreamServer:
                 if self.path != "/control":
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
-                length = int(self.headers.get("Content-Length", "0"))
+                origin = self.headers.get("Origin")
+                if (origin and origin != "http://" + self.headers.get("Host", "")) or self.headers.get("Sec-Fetch-Site") == "cross-site":
+                    self.send_error(HTTPStatus.FORBIDDEN)
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                if not 0 < length <= 8192:
+                    self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                    return
                 raw = self.rfile.read(length)
                 try:
                     payload = json.loads(raw.decode("utf-8"))
-                    resp = parent._control_handler(str(payload.get("key", "")), str(payload.get("value", "")))
+                    if not isinstance(payload, dict) or not isinstance(payload.get("key"), str) or not isinstance(payload.get("value"), str):
+                        raise ValueError("Expected key and value strings")
+                    resp = parent._control_handler(payload["key"], payload["value"])
                 except Exception as e:
                     resp = {"error": str(e)}
                 out = json.dumps(resp, ensure_ascii=False).encode("utf-8")

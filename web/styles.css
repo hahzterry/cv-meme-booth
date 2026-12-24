@@ -737,7 +737,7 @@ button:focus-visible {
   background: var(--ink);
 }
 
-/* Debug Telemetry Chips (visible only when Khung xương is ON) */
+/* Debug Telemetry Chips (visible only when Tracking debug is ON) */
 .booth-telemetry {
   position: absolute;
   top: 10px;
@@ -1076,7 +1076,7 @@ button:focus-visible {
   color: var(--muted);
 }
 
-/* ==================== Stage Modes: Góc màn hình (overlay) & Toàn màn hình (takeover) ==================== */
+/* ==================== Stage Modes: Picture-in-picture (overlay) & Full screen (takeover) ==================== */
 .stage[data-mode="overlay"] {
   grid-template-columns: 1fr;
 }
@@ -1384,4 +1384,84 @@ button:focus-visible {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* Studio edition — warm ivory, black and signature pink. */
+:root { --paper:#f7f1f3; --sheet:#fffdfd; --ink:#17141c; --muted:#615961; --cobalt:#9d285f; --lemon:#f3a3c8; --rec:#b91e4f; --ok:#18764a; --pink:#EB5EA0; }
+html,body { background:#f7f1f3; background-image:none; }
+.zine-sheet { max-width:1480px; padding:22px 28px 42px; gap:24px; }
+.zine-bar { padding:14px 16px; border:1px solid #e7dce1; border-radius:18px; background:white; box-shadow:0 8px 40px #2b15200a; }
+.brand-stamp { background:#17141c; border:0; box-shadow:none; border-radius:9px; padding:9px 12px; gap:9px; }
+.brand-name { color:#fff; font-size:1.1rem; letter-spacing:-.045em; white-space:nowrap; }
+.brand-studio { display:block; font-size:.6rem; letter-spacing:.25em; color:#f5aace; line-height:1.1; }
+.stamp-dot { border:0; background:#cdbfc7; width:9px;height:9px; }
+.stamp-dot.is-live { background:#46d995; box-shadow:0 0 12px #46d995; }
+.studio-intro { display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr); gap:32px;align-items:center;padding:34px 38px; background:radial-gradient(ellipse at 98% 2%,#57233e 0%,transparent 65%),#17141c;color:white;border-radius:22px;overflow:hidden; }
+.studio-kicker { font-weight:800;font-size:.68rem;letter-spacing:.18em;color:#ef92be; }
+.studio-intro h2 { font-size:clamp(2.4rem,5vw,4.6rem);line-height:.98;letter-spacing:-.065em;margin:12px 0 15px;font-weight:850; }
+.studio-intro h2 em { font-style:normal;color:#f3a3c8; }
+.studio-intro p { color:#e6d7e0;margin:0;max-width:500px;font-size:1rem;line-height:1.55; }
+.session-controls { padding:20px;background:#ffffff12;border:1px solid #ffffff24;border-radius:16px;display:grid;gap:8px; }
+.session-controls label { font-size:.78rem;font-weight:700;color:#fff; }
+.session-controls label span { font-weight:400;color:#dccbd4; }
+.session-controls input,.session-controls select,.catalog-search input { width:100%;max-width:100%;min-height:44px;border:1px solid #d9cbd3;border-radius:10px;padding:10px 12px;color:#17141c;font:inherit;font-size:.9rem;background:white; }
+.session-controls .session-note { font-size:.75rem;line-height:1.4;margin-top:3px; }
+.zine-btn,.zine-select,.mono-stamp,.stamp-group,.stamp-tab,.filter-tab,.cell-btn,.cam-item,.res-popover,.cam-popover { border-color:#e0d7dd;box-shadow:none;border-radius:9px; }
+.zine-btn,.zine-select,.stamp-tab,.filter-tab,.cell-btn { min-height:38px; }
+.zine-btn:hover,.stamp-tab:hover,.filter-tab:hover,.cell-btn:hover { background:#fce8f1; }
+.stamp-tab.active,.filter-tab.active,.zine-btn.active,.cell-btn.btn-teach { background:#f8d5e5;border-color:#e99cc0;color:#17141c;box-shadow:none;transform:none; }
+.zine-btn.capture-primary { background:#EB5EA0;color:#17141c;font-weight:850;border-color:#EB5EA0;min-height:42px;padding:10px 18px;box-shadow:0 7px 18px #eb5ea044; }
+.zine-btn.capture-primary:hover { background:#f48abb; }
+.zine-btn:disabled { opacity:.5;cursor:wait; }
+.booth-panel,.print-deck,.pose-cell { border:1px solid #e7dce1;box-shadow:0 10px 30px #2714250c;border-radius:18px;padding:16px;min-width:0; }
+.booth-panel.triggered,.print-deck.active-lock,.pose-cell.is-live { border-color:#EB5EA0;box-shadow:0 0 0 2px #eb5ea040,0 10px 30px #b8477c19;transform:none; }
+.booth-frame,.print-well { border:0;border-radius:12px; }
+.booth-panel .live-stamp { border:0;background:#17141c;border-radius:20px;padding:5px 11px; }
+.tally-stamp,.print-source { border:0;background:#f5e2eb;border-radius:20px;padding:5px 11px; }
+.booth-panel.triggered .tally-stamp { background:#18764a; }
+.print-deck.is-idle .print-well { background:#faf2f5;border:1px dashed #ddb5ca; }
+.print-deck .print-well { background:#201822; }
+.print-title { font-weight:850;letter-spacing:-.025em; }
+.index-section { border:0;padding-top:0; }
+.index-title { font-size:1.6rem;letter-spacing:-.05em; }
+.index-sub { font-size:.9rem; }
+.catalog-search { display:flex;align-items:center;gap:12px;color:#615961;font-size:.8rem; }
+.catalog-search input { max-width:360px; }
+.pose-grid { grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr)); }
+.pose-cell.is-live { background:#fff3f9; }
+.cell-num { color:#93818c; }
+.cell-thumb { border:0;border-radius:10px; }
+.pose-icon { display:grid;place-items:center;font-size:2rem;background:#f4d6e5;color:#97255d; }
+.cell-actions { margin-top:auto; }
+button:focus-visible,select:focus-visible,input:focus-visible { outline:3px solid #9d285f;outline-offset:3px; }
+.guest-match { display:flex;flex-direction:column;align-items:center;gap:9px;color:white;text-align:center;padding:20px; }
+.match-symbol { display:grid;place-items:center;background:#EB5EA0;color:#17141c;font-size:38px;font-weight:800;width:70px;height:70px;border-radius:50%; }
+.guest-match strong { font-size:1.6rem;letter-spacing:-.04em; }
+#guestMatchName { font-size:1.2rem;color:#f3a3c8; }
+.match-instruction { color:#e7d6df;font-size:.88rem; }
+.capture-countdown { position:absolute;inset:0;background:#17141c66;display:grid;place-items:center;color:white;font-size:clamp(48px,10vw,120px);font-weight:900;text-shadow:0 4px 26px #0008;z-index:8; }
+.photo-dialog { width:min(600px,calc(100% - 24px));max-height:92dvh;overflow:auto;border:1px solid #ebdbe3;border-radius:20px;padding:22px;color:#17141c;background:white;box-shadow:0 30px 100px #0005; }
+.photo-dialog::backdrop { background:#17141cbe;backdrop-filter:blur(4px); }
+.photo-dialog-head { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.photo-dialog-head .studio-kicker { color:#9d285f; }
+.photo-dialog h2 { margin:4px 0 14px;letter-spacing:-.04em; }
+#photoPreview { display:block;width:100%;max-height:52dvh;object-fit:contain;background:#17141c;border-radius:12px; }
+.photo-options { display:flex;flex-wrap:wrap;gap:8px; }
+.photo-privacy { font-size:.79rem;color:#615961; }
+.empty-results { color:var(--muted);padding:20px; }
+.qr-box img { max-width:100%;height:auto; }
+@media(max-width:750px){
+  .zine-sheet{padding:12px;gap:16px;}
+  .zine-bar{padding:10px;gap:12px;}
+  .studio-intro{grid-template-columns:1fr;padding:24px;gap:20px;}
+  .studio-intro h2{font-size:clamp(2.7rem,9vw,4rem);}
+  .bar-controls,.action-group{width:100%;flex-wrap:wrap;}
+  .capture-primary{flex:1;min-height:46px!important;}
+  .zine-btn,.zine-select,.stamp-tab,.filter-tab,.cell-btn{min-height:44px;}
+  .cam-popover,.res-popover{position:fixed;top:15%;left:12px;right:12px;min-width:0;width:auto;max-height:75dvh;overflow:auto;z-index:100;}
+  .print-well{min-height:210px;}
+  .booth-panel,.print-deck{padding:12px;}
+  .photo-dialog{padding:15px;}
+  .catalog-search{flex-wrap:wrap;}
+  .catalog-search input{max-width:none;}
 }
