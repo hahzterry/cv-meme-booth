@@ -383,7 +383,8 @@ def run_unit_tests():
     usb_st = AndroidUsbCamManager().status()
     assert "supported_os" in usb_st and "hints" in usb_st
 
-    # 6c. Mode B: Companion HTTPS PhoneCameraServer GET /phone + POST /phone/frame
+    # 6c. Mode B: Companion HTTPS PhoneCameraServer GET /phone + POST /phone/frame + non-blocking TLS preconnect
+    import socket
     with tempfile.TemporaryDirectory() as tmp:
         psrv = PhoneCameraServer(
             port=0,
@@ -393,12 +394,23 @@ def run_unit_tests():
         )
         psrv.cert_dir = Path(tmp) / "certs"
         pinfo = psrv.start()
+        idle_sock = None
         try:
             scheme = "https" if pinfo["https"] else "http"
             base_p = f"{scheme}://127.0.0.1:{psrv.port}"
             ctx = ssl._create_unverified_context() if pinfo["https"] else None
-            with urllib.request.urlopen(f"{base_p}/phone", timeout=5, context=ctx) as r:
+
+            # Simulate mobile browser speculative TCP preconnect (must NOT block concurrent HTTPS requests!)
+            idle_sock = socket.create_connection(("127.0.0.1", psrv.port), timeout=2)
+            with urllib.request.urlopen(f"{base_p}/phone", timeout=3, context=ctx) as r:
                 assert r.status == 200 and b"Meme Booth" in r.read()
+            if pinfo["https"]:
+                # Plain HTTP hit on HTTPS port should return 302 redirect to https://.../phone
+                with socket.create_connection(("127.0.0.1", psrv.port), timeout=2) as plain:
+                    plain.sendall(b"GET /phone HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                    raw_resp = plain.recv(1024)
+                    assert b"302 Found" in raw_resp and b"https://" in raw_resp, f"Expected 302 HTTPS redirect, got {raw_resp!r}"
+
             jpg_bytes = (BASE_DIR / "memes" / "absolute_cinema.jpg").read_bytes()
             req_f = urllib.request.Request(
                 f"{base_p}/phone/frame",
@@ -413,8 +425,10 @@ def run_unit_tests():
             got_frame = psrv.get_latest_frame()
             assert got_frame is not None and got_frame.shape[0] > 100
         finally:
+            if idle_sock is not None:
+                idle_sock.close()
             psrv.stop()
-    print(f"[PASS] Camera sources verified (QR decoded, HTTPS /phone={pinfo['https']}, {len(cams)} local cams, Android USB status OK)!")
+    print(f"[PASS] Camera sources verified (QR decoded, non-blocking HTTPS /phone={pinfo['https']}, {len(cams)} local cams, Android USB status OK)!")
 
 
 def run_web_studio_and_gui_tests():

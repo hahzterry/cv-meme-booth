@@ -210,7 +210,7 @@ def open_url_camera(url: str) -> cv2.VideoCapture:
 
 
 def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path] | None:
-    """Auto-generate a local self-signed TLS cert with SAN=IP:<lan_ip> using `openssl` CLI."""
+    """Auto-generate a local self-signed TLS cert with SAN=IP:<lan_ip> and serverAuth EKU via `openssl`."""
     openssl = shutil.which("openssl")
     if not openssl:
         return None
@@ -219,11 +219,17 @@ def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path] | 
     key_path = cert_dir / "meme_booth_key.pem"
     meta_path = cert_dir / "cert_ip.txt"
 
+    san_parts = [f"IP:{lan_ip}"]
+    if lan_ip != "127.0.0.1":
+        san_parts.append("IP:127.0.0.1")
+    san_parts.append("DNS:localhost")
+    san = ",".join(san_parts)
+    stamp = f"v2:{san}"
+
     if cert_path.exists() and key_path.exists() and meta_path.exists():
-        if meta_path.read_text(encoding="utf-8", errors="ignore").strip() == lan_ip:
+        if meta_path.read_text(encoding="utf-8", errors="ignore").strip() == stamp:
             return cert_path, key_path
 
-    san = f"IP:{lan_ip},IP:127.0.0.1,DNS:localhost"
     cmd = [
         openssl,
         "req",
@@ -241,14 +247,103 @@ def ensure_self_signed_cert(cert_dir: Path, lan_ip: str) -> tuple[Path, Path] | 
         "-subj",
         f"/CN={lan_ip}",
         "-addext",
+        "basicConstraints=critical,CA:FALSE",
+        "-addext",
+        "keyUsage=critical,digitalSignature,keyEncipherment",
+        "-addext",
+        "extendedKeyUsage=serverAuth",
+        "-addext",
         f"subjectAltName={san}",
     ]
     try:
         subprocess.run(cmd, check=True, capture_output=True, timeout=15)
-        meta_path.write_text(lan_ip, encoding="utf-8")
+        meta_path.write_text(stamp, encoding="utf-8")
         return cert_path, key_path
     except Exception:
         return None
+
+
+class _TLSThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that runs TLS handshakes inside worker threads (never on accept()).
+
+    Prevents mobile browsers' speculative TCP preconnects or self-signed cert warning aborts
+    from blocking `accept()`, and cleanly redirects plain HTTP requests to HTTPS.
+    """
+
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 32
+
+    def __init__(
+        self,
+        server_address,
+        RequestHandlerClass,
+        ssl_context: ssl.SSLContext | None = None,
+        redirect_url: str = "",
+        on_peer_seen: Callable[[str], None] | None = None,
+    ):
+        self.ssl_context = ssl_context
+        self.redirect_url = redirect_url
+        self.on_peer_seen = on_peer_seen
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request_thread(self, request: socket.socket, client_address):
+        peer_ip = client_address[0] if client_address else ""
+        if self.on_peer_seen and peer_ip:
+            try:
+                self.on_peer_seen(peer_ip)
+            except Exception:
+                pass
+
+        if self.ssl_context is not None:
+            try:
+                request.settimeout(8.0)
+                first = request.recv(1, socket.MSG_PEEK)
+                if not first:
+                    self.shutdown_request(request)
+                    return
+                # Plain HTTP hit on HTTPS port (TLS ClientHello always starts with 0x16)
+                if first != b"\x16":
+                    loc = self.redirect_url or "/phone"
+                    body = (
+                        f"<html><body>Đang chuyển sang <a href='{loc}'>{loc}</a>...</body></html>"
+                    ).encode("utf-8")
+                    resp = (
+                        b"HTTP/1.1 302 Found\r\n"
+                        + f"Location: {loc}\r\n".encode("ascii", errors="ignore")
+                        + b"Content-Type: text/html; charset=utf-8\r\n"
+                        + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                        + b"Connection: close\r\n\r\n"
+                        + body
+                    )
+                    try:
+                        request.sendall(resp)
+                    except OSError:
+                        pass
+                    self.shutdown_request(request)
+                    return
+
+                tls_sock = self.ssl_context.wrap_socket(request, server_side=True)
+                tls_sock.settimeout(20.0)
+                request = tls_sock
+            except (ssl.SSLError, TimeoutError, OSError):
+                # Normal when mobile browser pauses/aborts on first self-signed cert warning
+                self.shutdown_request(request)
+                return
+        else:
+            try:
+                request.settimeout(20.0)
+            except OSError:
+                pass
+
+        try:
+            self.finish_request(request, client_address)
+        except (ssl.SSLError, TimeoutError, BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(request)
 
 
 class PhoneCameraServer:
@@ -275,12 +370,13 @@ class PhoneCameraServer:
         self._last_frame_ts: float = 0.0
         self._frame_times: deque[float] = deque(maxlen=20)
 
-        self._server: ThreadingHTTPServer | None = None
+        self._server: _TLSThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.lan_ip: str = get_lan_ip()
         self.use_https: bool = False
         self.url: str = ""
         self.qr_markup: str = ""
+        self._seen_peers: set[str] = set()
 
     @property
     def running(self) -> bool:
@@ -315,6 +411,14 @@ class PhoneCameraServer:
                         self._send(HTTPStatus.OK, parent.phone_html_path.read_bytes(), "text/html; charset=utf-8")
                     else:
                         self._send(HTTPStatus.NOT_FOUND, b"phone.html missing", "text/plain")
+                    return
+                if path == "/favicon.ico":
+                    self.send_response(HTTPStatus.NO_CONTENT)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if path == "/phone/ping":
+                    self._send(HTTPStatus.OK, b'{"ok":true}', "application/json; charset=utf-8")
                     return
                 if path == "/phone/status":
                     st = parent._status_provider() if parent._status_provider else {}
@@ -362,18 +466,29 @@ class PhoneCameraServer:
                     "application/json; charset=utf-8",
                 )
 
-        srv = ThreadingHTTPServer((self.bind_host, self.port), PhoneHandler)
-        self.port = srv.server_address[1]
+        ssl_ctx: ssl.SSLContext | None = None
         if certs is not None:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.load_cert_chain(certfile=str(certs[0]), keyfile=str(certs[1]))
-            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+            ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_ctx.load_cert_chain(certfile=str(certs[0]), keyfile=str(certs[1]))
             self.use_https = True
         else:
             self.use_https = False
 
+        def on_peer(ip: str):
+            if ip not in parent._seen_peers and ip != "127.0.0.1":
+                parent._seen_peers.add(ip)
+                print(f"[PhoneCam] Điện thoại đã kết nối tới cổng từ IP {ip}")
+
+        srv = _TLSThreadingHTTPServer(
+            (self.bind_host, self.port),
+            PhoneHandler,
+            ssl_context=ssl_ctx,
+            on_peer_seen=on_peer,
+        )
+        self.port = srv.server_address[1]
         scheme = "https" if self.use_https else "http"
         self.url = f"{scheme}://{self.lan_ip}:{self.port}/phone"
+        srv.redirect_url = self.url
         try:
             self.qr_markup = qr_svg(self.url)
         except Exception:

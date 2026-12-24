@@ -199,7 +199,7 @@ def encode_qr_matrix(text: str) -> list[list[bool]]:
     return mat
 
 
-def qr_svg(text: str, quiet: int = 3, dark: str = "#141414", light: str = "#FFFDF7") -> str:
+def qr_svg(text: str, quiet: int = 4, dark: str = "#141414", light: str = "#FFFFFF") -> str:
     """Return a crisp, self-contained inline SVG string for `text`."""
     mat = encode_qr_matrix(text)
     n = len(mat)

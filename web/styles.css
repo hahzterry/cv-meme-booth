@@ -358,17 +358,17 @@ button, input, select {
 }
 
 .qr-box {
-  width: 122px;
-  height: 122px;
+  width: 132px;
+  height: 132px;
   flex-shrink: 0;
   border: 2px solid var(--ink);
-  background: var(--sheet);
+  background: #FFFFFF;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 0.72rem;
   font-weight: 700;
-  padding: 3px;
+  padding: 2px;
 }
 
 .qr-box svg {
