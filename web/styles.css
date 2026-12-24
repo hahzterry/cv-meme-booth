@@ -76,17 +76,17 @@ button, input, select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-stamp {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   background: var(--lemon);
   border: 2px solid var(--ink);
   box-shadow: 3px 3px 0 var(--ink);
-  padding: 4px 12px;
+  padding: 4px 10px;
   border-radius: 3px;
 }
 
@@ -228,6 +228,278 @@ button, input, select {
 .res-pop-actions {
   display: flex;
   gap: 8px;
+  align-items: center;
+}
+
+/* ==================== Camera Source Picker & Popover ==================== */
+.cam-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.zine-btn-cam {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 142px;
+  padding: 4px 9px;
+}
+
+.zine-btn-cam span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 65;
+  width: min(416px, 94vw);
+  background: var(--sheet);
+  border: 2px solid var(--ink);
+  box-shadow: 6px 6px 0 var(--ink);
+  border-radius: 3px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cam-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cam-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.cam-tab {
+  border: none;
+  border-right: 2px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 6px 6px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.cam-tab:last-child {
+  border-right: none;
+}
+
+.cam-tab.active {
+  background: var(--lemon);
+}
+
+.cam-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cam-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.cam-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+  color: var(--ink);
+  padding: 7px 9px;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.cam-item:hover {
+  background: #FFF9DB;
+}
+
+.cam-item.active {
+  background: var(--lemon);
+}
+
+.cam-item-sub {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.phone-qr-wrap {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.qr-box {
+  width: 122px;
+  height: 122px;
+  flex-shrink: 0;
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px;
+}
+
+.qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.phone-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phone-badge {
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.phone-badge.connected {
+  background: var(--ok);
+  color: #FFFFFF;
+}
+
+.phone-url {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  font-weight: 700;
+  color: var(--cobalt);
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  padding: 4px 6px;
+  border-radius: 2px;
+  user-select: all;
+}
+
+.sub-block {
+  border-top: 2px solid var(--ink);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sub-block:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.sub-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.url-row {
+  display: flex;
+  gap: 6px;
+}
+
+.url-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.url-row input:focus-visible {
+  outline: 2px solid var(--cobalt);
+  background: var(--sheet);
+}
+
+.usb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.usb-chip {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--paper);
+}
+
+.usb-chip.ok {
+  background: var(--ok);
+  color: #FFFFFF;
+}
+
+.usb-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.usb-hint-code {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: 1.4;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  padding: 5px 7px;
+  border-radius: 2px;
+  overflow-wrap: break-word;
+  word-break: normal;
+  color: var(--ink);
+  user-select: all;
+}
+
+.zine-select-sm {
+  padding: 4px 6px;
+  font-size: 0.72rem;
 }
 
 /* ==================== Top Bar Switches & Buttons ==================== */
@@ -235,7 +507,7 @@ button, input, select {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .stamp-group {
@@ -252,8 +524,8 @@ button, input, select {
   border-right: 2px solid var(--ink);
   background: var(--sheet);
   color: var(--ink);
-  padding: 5px 11px;
-  font-size: 0.8rem;
+  padding: 5px 9px;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.1s ease;
@@ -275,16 +547,16 @@ button, input, select {
 .action-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .zine-btn {
   border: 2px solid var(--ink);
   background: var(--sheet);
   color: var(--ink);
-  padding: 5px 11px;
+  padding: 5px 9px;
   border-radius: 3px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
   box-shadow: 2px 2px 0 var(--ink);

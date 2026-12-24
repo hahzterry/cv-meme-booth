@@ -23,8 +23,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meme Booth — Phòng chụp bắt pose tự động</title>
-  <link rel="stylesheet" href="/styles.css?v=6" />
-  <script defer src="/app.js?v=6"></script>
+  <link rel="stylesheet" href="/styles.css?v=8" />
+  <script defer src="/app.js?v=8"></script>
 </head>
 <body>
   <div class="zine-sheet">
@@ -34,6 +34,75 @@
         <div class="brand-stamp">
           <span class="stamp-dot" id="liveLed" aria-hidden="true"></span>
           <h1 class="brand-name">Meme Booth</h1>
+        </div>
+
+        <!-- Camera Source Picker (Local + Mode A URL + Mode B Phone QR + Mode C Android USB Linux) -->
+        <div class="cam-control" id="camControl">
+          <button type="button" class="zine-btn zine-btn-cam" id="btnCamSource" aria-expanded="false" aria-haspopup="dialog" title="Chọn camera máy tính hoặc điện thoại">
+            <span id="camSourceLabel">Cam 0</span> <span class="caret" aria-hidden="true">▾</span>
+          </button>
+
+          <div class="cam-popover hidden" id="camPopover" role="dialog" aria-label="Chọn nguồn camera">
+            <div class="cam-pop-head">
+              <span class="res-pop-title">Nguồn Camera</span>
+              <button type="button" class="zine-btn zine-btn-sm" id="btnRefreshCams">Làm mới</button>
+            </div>
+
+            <div class="cam-tabs" role="tablist">
+              <button type="button" class="cam-tab active" data-cam-tab="local">Máy tính</button>
+              <button type="button" class="cam-tab" data-cam-tab="phone">ĐT · QR Web</button>
+              <button type="button" class="cam-tab" data-cam-tab="urlusb">URL &amp; USB</button>
+            </div>
+
+            <!-- Tab 1: Local Cameras -->
+            <div class="cam-pane" data-cam-pane="local">
+              <div class="cam-list" id="localCamList"></div>
+              <div class="res-pop-hint">Tự lọc webcam thật (gồm webcam USB, OBS, DroidCam, Continuity Cam, Android USB).</div>
+            </div>
+
+            <!-- Tab 2: Mode B — Phone Browser Camera (/phone + QR + Local HTTPS) -->
+            <div class="cam-pane hidden" data-cam-pane="phone">
+              <div class="phone-qr-wrap">
+                <div class="qr-box" id="phoneQrBox">Đang tạo mã QR...</div>
+                <div class="phone-meta">
+                  <span class="phone-badge" id="phoneConnBadge">Chờ điện thoại</span>
+                  <div class="phone-url" id="phoneUrlText">—</div>
+                  <div class="res-pop-hint">
+                    Quét QR bằng iPhone / Android (cùng Wi-Fi). Nếu báo chứng chỉ tự ký, bấm <strong>Nâng cao → Tiếp tục</strong> 1 lần.
+                  </div>
+                </div>
+              </div>
+              <div class="res-pop-actions">
+                <button type="button" class="zine-btn zine-btn-lemon zine-btn-sm" id="btnUsePhoneWeb">Dùng Camera Điện Thoại</button>
+                <button type="button" class="zine-btn zine-btn-sm" id="btnStopPhoneSrv">Tắt cổng ĐT</button>
+              </div>
+            </div>
+
+            <!-- Tab 3: Mode A (IP/RTSP URL) + Mode C (Android USB Linux scrcpy) -->
+            <div class="cam-pane hidden" data-cam-pane="urlusb">
+              <div class="sub-block">
+                <div class="sub-title">Cách A · Dán URL Camera ĐT (IP Webcam / DroidCam / RTSP)</div>
+                <div class="url-row">
+                  <input type="url" id="camUrlInput" placeholder="http://192.168.1.x:8080/video" />
+                  <button type="button" class="zine-btn zine-btn-lemon zine-btn-sm" id="btnConnectUrl">Nối</button>
+                </div>
+              </div>
+
+              <div class="sub-block">
+                <div class="sub-title">Cách C · USB Android 12+ → Linux (scrcpy)</div>
+                <div class="usb-chips" id="usbStatusChips"></div>
+                <div class="usb-hints" id="usbHints"></div>
+                <div class="res-pop-actions">
+                  <select class="zine-select zine-select-sm" id="usbFacingSel" aria-label="Ống kính Android">
+                    <option value="front">Cam trước</option>
+                    <option value="back">Cam sau</option>
+                  </select>
+                  <button type="button" class="zine-btn zine-btn-lemon zine-btn-sm" id="btnStartAndroidUsb">Bật USB Cam</button>
+                  <button type="button" class="zine-btn zine-btn-sm hidden" id="btnStopAndroidUsb">Dừng</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Live Camera Resolution Selector + Custom WxH Popover -->

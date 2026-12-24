@@ -33,6 +33,25 @@
   const btnExitPreview = document.getElementById("btnExitPreview");
   const btnTopExitPreview = document.getElementById("btnTopExitPreview");
 
+  const camControl = document.getElementById("camControl");
+  const btnCamSource = document.getElementById("btnCamSource");
+  const camSourceLabel = document.getElementById("camSourceLabel");
+  const camPopover = document.getElementById("camPopover");
+  const btnRefreshCams = document.getElementById("btnRefreshCams");
+  const localCamList = document.getElementById("localCamList");
+  const phoneQrBox = document.getElementById("phoneQrBox");
+  const phoneConnBadge = document.getElementById("phoneConnBadge");
+  const phoneUrlText = document.getElementById("phoneUrlText");
+  const btnUsePhoneWeb = document.getElementById("btnUsePhoneWeb");
+  const btnStopPhoneSrv = document.getElementById("btnStopPhoneSrv");
+  const camUrlInput = document.getElementById("camUrlInput");
+  const btnConnectUrl = document.getElementById("btnConnectUrl");
+  const usbStatusChips = document.getElementById("usbStatusChips");
+  const usbHints = document.getElementById("usbHints");
+  const usbFacingSel = document.getElementById("usbFacingSel");
+  const btnStartAndroidUsb = document.getElementById("btnStartAndroidUsb");
+  const btnStopAndroidUsb = document.getElementById("btnStopAndroidUsb");
+
   const resControl = document.getElementById("resControl");
   const resSelect = document.getElementById("resSelect");
   const resPopover = document.getElementById("resPopover");
@@ -91,6 +110,166 @@
       showToast("Không gửi được lệnh tới server cục bộ");
     }
   }
+
+  // ==================== Camera Source Picker (Local + Mode A URL + Mode B Phone QR + Mode C Android USB) ====================
+  let camPollTimer = null;
+
+  function renderCamerasInfo(info) {
+    if (!info) return;
+    if (info.active_label) {
+      camSourceLabel.textContent = info.active_label;
+    }
+
+    // 1. Local cameras list
+    const locals = info.local || [];
+    localCamList.innerHTML = "";
+    if (!locals.length) {
+      localCamList.innerHTML = `<div class="res-pop-hint">Không tìm thấy camera cục bộ.</div>`;
+    } else {
+      locals.forEach((c) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cam-item" + (info.active_source === c.id ? " active" : "");
+        const tag = c.virtual ? `${c.path} · Ảo` : c.path;
+        btn.innerHTML = `<span>${c.name}</span><span class="cam-item-sub">${tag}</span>`;
+        btn.addEventListener("click", async () => {
+          const resp = await sendControl("camera_source", c.id);
+          if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+          closeCamPopover();
+        });
+        localCamList.appendChild(btn);
+      });
+    }
+
+    // 2. Mode B — Phone Browser QR + HTTPS
+    const ph = info.phone || {};
+    if (ph.running && ph.qr_svg) {
+      phoneQrBox.innerHTML = ph.qr_svg;
+      phoneUrlText.textContent = ph.url || "—";
+    } else if (!ph.running) {
+      phoneQrBox.textContent = "Chưa bật cổng ĐT";
+      phoneUrlText.textContent = "Bấm tab này hoặc nút bên dưới để bật HTTPS /phone";
+    }
+    phoneConnBadge.classList.toggle("connected", Boolean(ph.connected));
+    phoneConnBadge.textContent = ph.connected ? `Đã kết nối · ${ph.phone_fps || 0} fps` : (ph.running ? "Chờ quét QR..." : "Chưa bật");
+
+    // 3. Mode A — Last URL
+    if (info.last_url && !camUrlInput.value) {
+      camUrlInput.value = info.last_url;
+    }
+
+    // 4. Mode C — Android USB (Linux scrcpy)
+    const usb = info.android_usb || {};
+    usbStatusChips.innerHTML = "";
+    const chipItems = [
+      ["Linux", Boolean(usb.supported_os)],
+      ["adb", Boolean(usb.has_adb)],
+      ["scrcpy", Boolean(usb.has_scrcpy)],
+      ["v4l2loopback", Boolean(usb.sinks && usb.sinks.length)],
+      [`USB (${(usb.adb_devices || []).length})`, Boolean(usb.adb_devices && usb.adb_devices.length)],
+    ];
+    chipItems.forEach(([lbl, ok]) => {
+      const sp = document.createElement("span");
+      sp.className = "usb-chip" + (ok ? " ok" : "");
+      sp.textContent = `${lbl}: ${ok ? "OK" : "Thiếu"}`;
+      usbStatusChips.appendChild(sp);
+    });
+
+    usbHints.innerHTML = "";
+    (usb.hints || []).forEach((h) => {
+      const div = document.createElement("div");
+      div.className = "usb-hint-code";
+      div.textContent = h;
+      usbHints.appendChild(div);
+    });
+    btnStopAndroidUsb.classList.toggle("hidden", !usb.running);
+    btnStartAndroidUsb.textContent = usb.running ? "Khởi động lại USB" : "Bật USB Cam";
+  }
+
+  async function fetchCamerasInfo() {
+    try {
+      const r = await fetch("/api/cameras");
+      if (r.ok) renderCamerasInfo(await r.json());
+    } catch (_) {}
+  }
+
+  function openCamPopover() {
+    resPopover.classList.add("hidden");
+    camPopover.classList.remove("hidden");
+    btnCamSource.setAttribute("aria-expanded", "true");
+    fetchCamerasInfo();
+    clearInterval(camPollTimer);
+    camPollTimer = setInterval(fetchCamerasInfo, 1800);
+  }
+
+  function closeCamPopover() {
+    camPopover.classList.add("hidden");
+    btnCamSource.setAttribute("aria-expanded", "false");
+    clearInterval(camPollTimer);
+    camPollTimer = null;
+  }
+
+  btnCamSource.addEventListener("click", () => {
+    if (camPopover.classList.contains("hidden")) openCamPopover();
+    else closeCamPopover();
+  });
+
+  document.querySelectorAll("[data-cam-tab]").forEach((tab) => {
+    tab.addEventListener("click", async () => {
+      const target = tab.dataset.camTab;
+      document.querySelectorAll("[data-cam-tab]").forEach((t) => t.classList.toggle("active", t === tab));
+      document.querySelectorAll("[data-cam-pane]").forEach((p) => p.classList.toggle("hidden", p.dataset.camPane !== target));
+      if (target === "phone") {
+        // Auto-start companion HTTPS phone server so QR code appears immediately!
+        const resp = await sendControl("phone_server", "start");
+        if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+        else fetchCamerasInfo();
+      } else {
+        fetchCamerasInfo();
+      }
+    });
+  });
+
+  btnRefreshCams.addEventListener("click", async () => {
+    const resp = await sendControl("refresh_cameras", "1");
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+    else fetchCamerasInfo();
+  });
+
+  btnUsePhoneWeb.addEventListener("click", async () => {
+    const resp = await sendControl("camera_source", "phone_web");
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+  });
+
+  btnStopPhoneSrv.addEventListener("click", async () => {
+    const resp = await sendControl("phone_server", "stop");
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+  });
+
+  btnConnectUrl.addEventListener("click", async () => {
+    const u = camUrlInput.value.trim();
+    if (!u) {
+      showToast("Nhập URL luồng camera (ví dụ http://192.168.1.x:8080/video)");
+      return;
+    }
+    const resp = await sendControl("camera_source", `url:${u}`);
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+    closeCamPopover();
+  });
+
+  camUrlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") btnConnectUrl.click();
+  });
+
+  btnStartAndroidUsb.addEventListener("click", async () => {
+    const resp = await sendControl("camera_source", `android_usb:${usbFacingSel.value}`);
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+  });
+
+  btnStopAndroidUsb.addEventListener("click", async () => {
+    const resp = await sendControl("camera_source", "android_usb_stop");
+    if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+  });
 
   // ==================== Resolution Selector & Custom Popover ====================
   function syncResolutionDropdown(camW, camH) {
@@ -167,6 +346,9 @@
     if (!resPopover.classList.contains("hidden") && !resControl.contains(e.target)) {
       closeCustomResPopover();
     }
+    if (!camPopover.classList.contains("hidden") && !camControl.contains(e.target)) {
+      closeCamPopover();
+    }
   });
 
   // ==================== Top Bar Controls ====================
@@ -196,7 +378,9 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!resPopover.classList.contains("hidden")) {
+      if (!camPopover.classList.contains("hidden")) {
+        closeCamPopover();
+      } else if (!resPopover.classList.contains("hidden")) {
         closeCustomResPopover();
       } else if (lastManualMemeId) {
         sendControl("preview", "");
@@ -293,6 +477,9 @@
 
     fpsPill.textContent = `${Math.round(state.fps || 0)} fps`;
     syncResolutionDropdown(state.cam_w, state.cam_h);
+    if (state.camera_label) {
+      camSourceLabel.textContent = state.camera_label;
+    }
 
     const locked = Boolean(shownId);
     liveLed.classList.toggle("is-live", locked || Boolean(state.job));

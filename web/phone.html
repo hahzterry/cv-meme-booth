@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<!-- Meme Booth — Mobile Phone Camera Streamer (Direction B Zine Photo Booth) -->
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Meme Booth — Camera Điện Thoại</title>
+  <style>
+    :root {
+      --paper: #F4EFE2;
+      --sheet: #FFFDF7;
+      --ink: #141414;
+      --muted: #4B4A45;
+      --cobalt: #1D4ED8;
+      --lemon: #FACC15;
+      --rec: #E11D48;
+      --ok: #15803D;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--paper);
+      background-image: radial-gradient(rgba(20, 20, 20, 0.13) 1px, transparent 1px);
+      background-size: 16px 16px;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", sans-serif;
+    }
+    .wrap {
+      max-width: 540px;
+      margin: 0 auto;
+      padding: 14px 14px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--ink);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--lemon);
+      border: 2px solid var(--ink);
+      box-shadow: 3px 3px 0 var(--ink);
+      padding: 4px 10px;
+      font-weight: 800;
+      font-size: 1rem;
+      border-radius: 3px;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--sheet);
+      border: 2px solid var(--ink);
+    }
+    .dot.live { background: var(--rec); }
+    .mono {
+      font-family: ui-monospace, "SF Mono", "DejaVu Sans Mono", monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: var(--sheet);
+      border: 2px solid var(--ink);
+      padding: 4px 8px;
+      border-radius: 3px;
+    }
+    .card {
+      background: var(--sheet);
+      border: 2px solid var(--ink);
+      box-shadow: 4px 4px 0 var(--ink);
+      border-radius: 3px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: var(--ink);
+      border: 2px solid var(--ink);
+      overflow: hidden;
+      border-radius: 2px;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    video.mirror { transform: scaleX(-1); }
+    .meme-banner {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 8px;
+      background: var(--lemon);
+      border: 2px solid var(--ink);
+      box-shadow: 3px 3px 0 var(--cobalt);
+      padding: 6px 10px;
+      font-weight: 800;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .meme-banner.show { display: block; }
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn, select {
+      border: 2px solid var(--ink);
+      background: var(--sheet);
+      color: var(--ink);
+      padding: 11px 10px;
+      border-radius: 3px;
+      font-size: 0.88rem;
+      font-weight: 800;
+      box-shadow: 2px 2px 0 var(--ink);
+      cursor: pointer;
+    }
+    .btn:active { transform: translate(2px, 2px); box-shadow: none; }
+    .btn-start { background: var(--cobalt); color: #fff; grid-column: span 2; }
+    .btn-stop { background: var(--rec); color: #fff; grid-column: span 2; }
+    .status {
+      font-size: 0.84rem;
+      color: var(--muted);
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .err {
+      background: #FFE4E6;
+      border: 2px solid var(--ink);
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      display: none;
+    }
+    .err.show { display: block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand"><span class="dot" id="led"></span>Meme Booth · ĐT</div>
+      <span class="mono" id="fpsTag">0 fps</span>
+    </header>
+
+    <section class="card">
+      <div class="frame">
+        <video id="video" class="mirror" autoplay playsinline muted></video>
+        <div class="meme-banner" id="memeBanner"></div>
+      </div>
+
+      <div class="controls">
+        <button class="btn btn-start" id="btnToggle">Bật &amp; phát camera về PC</button>
+        <button class="btn" id="btnFlip">Đổi Trước / Sau</button>
+        <select id="resSel" aria-label="Chất lượng gửi">
+          <option value="640x360">640×360 (Nhanh)</option>
+          <option value="960x540" selected>960×540 (Cân bằng)</option>
+          <option value="1280x720">1280×720 (HD)</option>
+        </select>
+      </div>
+
+      <div class="status" id="statusText">
+        Bấm <strong>Bật &amp; phát camera về PC</strong> để dùng điện thoại làm webcam cho Meme Booth.
+      </div>
+      <div class="err" id="errBox"></div>
+    </section>
+  </div>
+
+  <canvas id="canvas" style="display:none"></canvas>
+
+  <script>
+    (() => {
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const led = document.getElementById("led");
+      const fpsTag = document.getElementById("fpsTag");
+      const btnToggle = document.getElementById("btnToggle");
+      const btnFlip = document.getElementById("btnFlip");
+      const resSel = document.getElementById("resSel");
+      const statusText = document.getElementById("statusText");
+      const errBox = document.getElementById("errBox");
+      const memeBanner = document.getElementById("memeBanner");
+
+      let stream = null;
+      let running = false;
+      let facingMode = "user";
+      let sentCount = 0;
+      let fpsWindowStart = performance.now();
+
+      function showErr(msg) {
+        if (!msg) { errBox.classList.remove("show"); return; }
+        errBox.textContent = msg;
+        errBox.classList.add("show");
+      }
+
+      function stopStream() {
+        running = false;
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        video.srcObject = null;
+        led.classList.remove("live");
+        btnToggle.textContent = "Bật & phát camera về PC";
+        btnToggle.className = "btn btn-start";
+        fpsTag.textContent = "0 fps";
+        statusText.textContent = "Đã dừng phát camera.";
+        memeBanner.classList.remove("show");
+      }
+
+      async function startStream() {
+        showErr("");
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showErr("Trình duyệt chặn mở camera trên kết nối không phải HTTPS. Hãy mở link https:// từ mã QR trên PC.");
+          return;
+        }
+        stopStream();
+        const [w, h] = resSel.value.split("x").map(Number);
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode, width: { ideal: w }, height: { ideal: h } },
+            audio: false,
+          });
+          video.srcObject = stream;
+          video.classList.toggle("mirror", facingMode === "user");
+          await video.play();
+          running = true;
+          sentCount = 0;
+          fpsWindowStart = performance.now();
+          led.classList.add("live");
+          btnToggle.textContent = "Dừng phát camera";
+          btnToggle.className = "btn btn-stop";
+          statusText.textContent = `Đang phát ${video.videoWidth || w}×${video.videoHeight || h} về PC...`;
+          pumpLoop();
+        } catch (e) {
+          showErr("Không mở được camera điện thoại: " + (e && e.message ? e.message : e));
+        }
+      }
+
+      async function pumpLoop() {
+        while (running) {
+          const t0 = performance.now();
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          if (vw > 0 && vh > 0) {
+            const [tw, th] = resSel.value.split("x").map(Number);
+            const scale = Math.min(1, tw / vw, th / vh);
+            const cw = Math.max(160, Math.round(vw * scale));
+            const ch = Math.max(120, Math.round(vh * scale));
+            if (canvas.width !== cw || canvas.height !== ch) {
+              canvas.width = cw;
+              canvas.height = ch;
+            }
+            ctx.drawImage(video, 0, 0, cw, ch);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+            if (blob && running) {
+              try {
+                const res = await fetch("/phone/frame", {
+                  method: "POST",
+                  headers: { "Content-Type": "image/jpeg" },
+                  body: blob,
+                });
+                if (res.ok) {
+                  const data = await res.json();
+                  if (data.active_meme_name) {
+                    memeBanner.textContent = `Đang hiện: ${data.active_meme_name}`;
+                    memeBanner.classList.add("show");
+                  } else {
+                    memeBanner.classList.remove("show");
+                  }
+                  sentCount++;
+                  const dt = (performance.now() - fpsWindowStart) / 1000;
+                  if (dt >= 0.8) {
+                    fpsTag.textContent = `${Math.round(sentCount / dt)} fps`;
+                    sentCount = 0;
+                    fpsWindowStart = performance.now();
+                  }
+                }
+              } catch (_) {
+                statusText.textContent = "Mất kết nối tạm thời với PC, đang thử lại...";
+              }
+            }
+          }
+          const elapsed = performance.now() - t0;
+          const waitMs = Math.max(8, 42 - elapsed); // ~24 FPS smooth pacing
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+      }
+
+      btnToggle.addEventListener("click", () => (running ? stopStream() : startStream()));
+      btnFlip.addEventListener("click", () => {
+        facingMode = facingMode === "user" ? "environment" : "user";
+        if (running) startStream();
+      });
+      resSel.addEventListener("change", () => {
+        if (running) startStream();
+      });
+    })();
+  </script>
+</body>
+</html>

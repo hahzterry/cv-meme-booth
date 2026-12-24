@@ -674,7 +674,8 @@ class MemeRenderer:
             for k_str, desc in [
                 ("M", "Bố cục"),
                 ("F", "Biểu cảm"),
-                ("R", "Độ phân giải"),
+                ("C", "Camera"),
+                ("R", "Phân giải"),
                 ("G", f"{len(self.catalog)} meme"),
                 ("T", "Dạy 2s"),
                 ("B", "Hiệu chuẩn"),

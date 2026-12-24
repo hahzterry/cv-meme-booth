@@ -30,6 +30,13 @@ if os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") and "QT_QPA_P
 import cv2
 import numpy as np
 
+from meme_filter.camera_sources import (
+    AndroidUsbCamManager,
+    PhoneCameraServer,
+    list_local_cameras,
+    open_local_camera,
+    open_url_camera,
+)
 from meme_filter.detector import MemeDetector
 from meme_filter.personal_model import NEUTRAL_CLASS
 from meme_filter.renderer import MemeRenderer, draw_debug_on_cam
@@ -66,6 +73,7 @@ def parse_resolution_str(val: str) -> tuple[int, int] | None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="CV Automatic Meme Studio V2 Pro (15 Pose/Gesture/Cup Memes)")
     p.add_argument("--camera", type=int, default=0, help="Webcam device index (default: 0)")
+    p.add_argument("--camera-url", default="", help="Initial HTTP MJPEG / RTSP camera URL (Mode A)")
     p.add_argument("--width", type=int, default=1280, help="Capture width (default: 1280)")
     p.add_argument("--height", type=int, default=720, help="Capture height (default: 720)")
     p.add_argument("--mode", choices=MODES, default="split", help="Initial display mode")
@@ -80,6 +88,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--no-open", action="store_true", help="Do not auto-open browser when starting Web UI")
     p.add_argument("--host", default="127.0.0.1", help="Web server host (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=8765, help="Web server port (default: 8765)")
+    p.add_argument("--phone-port", type=int, default=8766, help="Companion Phone Camera HTTPS port (default: 8766)")
     return p.parse_args()
 
 
@@ -133,35 +142,15 @@ def _launch_native_app_window(url: str):
 
 
 def open_camera(cam_index: int, width: int, height: int) -> cv2.VideoCapture:
-    system = platform.system()
-    preferred_backend = None
-    if system == "Linux":
-        preferred_backend = cv2.CAP_V4L2
-    elif system == "Windows":
-        preferred_backend = cv2.CAP_DSHOW
-    elif system == "Darwin":
-        preferred_backend = cv2.CAP_AVFOUNDATION
+    return open_local_camera(cam_index, width, height)
 
-    cap = cv2.VideoCapture(cam_index, preferred_backend) if preferred_backend is not None else cv2.VideoCapture(cam_index)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(cam_index)
-    if not cap.isOpened():
-        raise RuntimeError(
-            f"Không mở được webcam (camera index={cam_index}). "
-            "Thử kiểm tra quyền camera hoặc chạy lại với --camera 1."
-        )
-    if system in ("Linux", "Windows"):
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    cap.set(cv2.CAP_PROP_FPS, 30)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    actual_fps = cap.get(cv2.CAP_PROP_FPS)
-    print(f"Webcam sẵn sàng: {actual_w}x{actual_h} @ {actual_fps:.0f} FPS (yêu cầu {width}x{height})")
-    return cap
+def _make_waiting_frame(title: str, subtitle: str, width: int = 1280, height: int = 720) -> np.ndarray:
+    """Clean dark viewfinder placeholder while waiting for phone browser stream."""
+    frame = np.full((height, width, 3), (20, 20, 20), dtype=np.uint8)
+    cv2.putText(frame, title, (70, height // 2 - 18), cv2.FONT_HERSHEY_SIMPLEX, 1.05, (21, 204, 250), 2, cv2.LINE_AA)
+    cv2.putText(frame, subtitle, (70, height // 2 + 34), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (240, 239, 232), 1, cv2.LINE_AA)
+    return frame
 
 
 def switch_camera_resolution(
@@ -212,9 +201,19 @@ def main() -> int:
         f"Personal trained={len(detector.personal.trained_meme_ids())} meme"
     )
 
-    cap = open_camera(args.camera, args.width, args.height)
-    snapshots_dir = BASE_DIR / "snapshots"
+    cap: cv2.VideoCapture | None
+    if args.camera_url:
+        cap = open_url_camera(args.camera_url)
+        init_source_id = f"url:{args.camera_url}"
+        init_source_label = "IP Camera"
+        init_cam_index: int | None = None
+    else:
+        cap = open_camera(args.camera, args.width, args.height)
+        init_source_id = f"local:{args.camera}"
+        init_cam_index = args.camera
+        init_source_label = f"Cam {args.camera}"
 
+    snapshots_dir = BASE_DIR / "snapshots"
     meme_ids = [m["id"] for m in renderer.catalog]
     train_targets = [NEUTRAL_CLASS] + meme_ids
     name_map = {NEUTRAL_CLASS: "NEUTRAL (Bình thường)"} | {m["id"]: m["name"] for m in renderer.catalog}
@@ -222,7 +221,13 @@ def main() -> int:
     cur_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width
     cur_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height
 
-    state = {
+    local_cams_cache = list_local_cameras(active_index=init_cam_index)
+    for c in local_cams_cache:
+        if c["id"] == init_source_id:
+            init_source_label = f"Cam {c['index']}"
+            break
+
+    state: dict = {
         "mode_idx": MODES.index(args.mode),
         "engine_idx": ENGINES.index(args.engine),
         "debug": args.debug,
@@ -236,7 +241,37 @@ def main() -> int:
         "job": None,
         "cur_res": (cur_w, cur_h),
         "pending_res": None,
+        "source_id": init_source_id,
+        "source_label": init_source_label,
+        "local_index": init_cam_index,
+        "last_url": args.camera_url,
+        "pending_source": None,
+        "local_cameras": local_cams_cache,
+        "last_active_meme_id": None,
+        "last_active_meme_name": "",
+        "last_reason": "",
     }
+
+    android_usb = AndroidUsbCamManager()
+    phone_server = PhoneCameraServer(
+        port=args.phone_port,
+        base_dir=BASE_DIR,
+        status_provider=lambda: {
+            "active_meme_id": state["last_active_meme_id"],
+            "active_meme_name": state["last_active_meme_name"],
+            "reason": state["last_reason"],
+        },
+    )
+
+    def get_cameras_info() -> dict:
+        return {
+            "active_source": state["source_id"],
+            "active_label": state["source_label"],
+            "local": state["local_cameras"],
+            "last_url": state["last_url"],
+            "phone": phone_server.info(),
+            "android_usb": android_usb.status(),
+        }
 
     def set_toast(msg: str, duration: float = 3.0):
         state["toast"] = msg
@@ -331,6 +366,53 @@ def main() -> int:
                     else:
                         state["pending_res"] = parsed
                         set_toast(f"Đang đổi độ phân giải camera sang {parsed[0]}×{parsed[1]}...")
+            elif key == "refresh_cameras":
+                state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                set_toast(f"Tìm thấy {len(state['local_cameras'])} camera cục bộ")
+            elif key == "phone_server":
+                if value == "start":
+                    try:
+                        info = phone_server.start()
+                        set_toast(f"Đã bật cổng Camera ĐT: {info['url']}", 3.5)
+                    except Exception as e:
+                        set_toast(f"Không bật được cổng Camera ĐT: {e}", 4.0)
+                elif value == "stop":
+                    phone_server.stop()
+                    if state["source_id"] == "phone_web":
+                        state["pending_source"] = f"local:{args.camera}"
+                    set_toast("Đã tắt cổng Camera ĐT")
+            elif key == "camera_source":
+                if value == "phone_web":
+                    try:
+                        phone_server.start()
+                        state["pending_source"] = "phone_web"
+                        set_toast("Đang chuyển sang Camera Điện Thoại (/phone)...", 3.5)
+                    except Exception as e:
+                        set_toast(f"Lỗi bật Phone Server: {e}", 4.0)
+                elif value.startswith("local:"):
+                    state["pending_source"] = value
+                    set_toast(f"Đang chuyển sang {value.replace('local:', 'Camera ')}...")
+                elif value.startswith("url:"):
+                    url_v = value[4:].strip()
+                    if not url_v.startswith(("http://", "https://", "rtsp://")):
+                        set_toast("URL không hợp lệ (cần http://, https:// hoặc rtsp://)", 3.5)
+                    else:
+                        state["last_url"] = url_v
+                        state["pending_source"] = f"url:{url_v}"
+                        set_toast(f"Đang kết nối IP Camera: {url_v}...", 3.5)
+                elif value.startswith("android_usb:"):
+                    facing = value.split(":", 1)[1] or "front"
+                    rw, rh = state["cur_res"]
+                    ok_u, msg_u, sink_idx = android_usb.start(facing=facing, size=f"{rw}x{rh}")
+                    set_toast(msg_u, 4.5)
+                    if ok_u and sink_idx is not None:
+                        state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                        state["pending_source"] = f"local:{sink_idx}"
+                elif value == "android_usb_stop":
+                    android_usb.stop()
+                    state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                    state["pending_source"] = f"local:{args.camera}"
+                    set_toast("Đã dừng Android USB Cam, quay về webcam mặc định")
             return {
                 "mode": MODES[state["mode_idx"]],
                 "engine": detector.detection_mode,
@@ -338,9 +420,12 @@ def main() -> int:
                 "trained_count": len(detector.personal.trained_meme_ids()),
                 "debug": state["debug"],
                 "face_expressions": detector.face_expressions_enabled,
+                "camera_source": state["source_id"],
+                "camera_label": state["source_label"],
                 "cam_w": state["cur_res"][0],
                 "cam_h": state["cur_res"][1],
                 "toast": state["toast"],
+                "cameras": get_cameras_info(),
             }
 
         web_server = WebStreamServer(
@@ -349,6 +434,7 @@ def main() -> int:
             on_web_control,
             base_dir=BASE_DIR,
             catalog=renderer.catalog,
+            cameras_provider=get_cameras_info,
         )
         web_server.start()
         url = f"http://{args.host}:{args.port}"
@@ -376,27 +462,142 @@ def main() -> int:
 
     try:
         while True:
+            # 1. Hot-switch camera source safely on capture thread
+            pending_src = state["pending_source"]
+            if pending_src is not None:
+                state["pending_source"] = None
+                prev_src = state["source_id"]
+                prev_label = state["source_label"]
+                prev_idx = state["local_index"]
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
+                    time.sleep(0.06)
+
+                if pending_src == "phone_web":
+                    state["source_id"] = "phone_web"
+                    state["source_label"] = "ĐT · QR Web"
+                    state["local_index"] = None
+                    detector.reset_temporal_state()
+                    set_toast("Đã chuyển sang Camera Điện Thoại — quét QR & bấm Bật camera trên ĐT", 4.0)
+                elif pending_src.startswith("local:"):
+                    new_idx = int(pending_src.split(":", 1)[1])
+                    rw, rh = state["cur_res"]
+                    try:
+                        cap = open_local_camera(new_idx, rw, rh)
+                        state["source_id"] = pending_src
+                        state["local_index"] = new_idx
+                        cam_entry = next((c for c in state["local_cameras"] if c["id"] == pending_src), None)
+                        short_nm = f"Cam {new_idx}" if cam_entry is None else (
+                            "Android USB" if (android_usb.is_running() and android_usb.status().get("active_index") == new_idx)
+                            else f"Cam {new_idx}"
+                        )
+                        state["source_label"] = short_nm
+                        detector.reset_temporal_state()
+                        set_toast(f"Đã chuyển sang {cam_entry['name'] if cam_entry else short_nm}", 3.0)
+                    except RuntimeError as e:
+                        set_toast(f"{e} — giữ lại nguồn cũ", 4.0)
+                        if prev_idx is not None:
+                            cap = open_local_camera(prev_idx, rw, rh)
+                        state["source_id"] = prev_src
+                        state["source_label"] = prev_label
+                        state["local_index"] = prev_idx
+                elif pending_src.startswith("url:"):
+                    url_v = pending_src[4:]
+                    try:
+                        cap = open_url_camera(url_v)
+                        state["source_id"] = pending_src
+                        state["source_label"] = "IP Camera"
+                        state["local_index"] = None
+                        detector.reset_temporal_state()
+                        set_toast(f"Đã kết nối IP Camera: {url_v}", 3.5)
+                    except RuntimeError as e:
+                        set_toast(f"{e} — quay lại nguồn cũ", 4.5)
+                        rw, rh = state["cur_res"]
+                        if prev_idx is not None:
+                            cap = open_local_camera(prev_idx, rw, rh)
+                        state["source_id"] = prev_src
+                        state["source_label"] = prev_label
+                        state["local_index"] = prev_idx
+
+            # 2. Hot-switch camera resolution (local cameras)
             pending_res = state["pending_res"]
             if pending_res is not None:
                 state["pending_res"] = None
                 req_w, req_h = pending_res
-                prev_w, prev_h = state["cur_res"]
-                cap, actual_w, actual_h, ok_sw = switch_camera_resolution(
-                    cap, args.camera, req_w, req_h, prev_w, prev_h
-                )
-                state["cur_res"] = (actual_w, actual_h)
-                detector.reset_temporal_state()
-                if not ok_sw:
-                    set_toast(f"Không mở được {req_w}×{req_h}, giữ lại {actual_w}×{actual_h}", 3.5)
-                elif actual_w == req_w and actual_h == req_h:
-                    set_toast(f"Đã đổi camera sang {actual_w}×{actual_h}", 3.0)
+                if state["local_index"] is None or cap is None:
+                    set_toast("Đổi độ phân giải trên điện thoại / app IP Cam khi dùng nguồn mạng", 3.5)
                 else:
-                    set_toast(f"Camera dùng mức gần nhất: {actual_w}×{actual_h} (yêu cầu {req_w}×{req_h})", 4.0)
+                    prev_w, prev_h = state["cur_res"]
+                    cap, actual_w, actual_h, ok_sw = switch_camera_resolution(
+                        cap, state["local_index"], req_w, req_h, prev_w, prev_h
+                    )
+                    state["cur_res"] = (actual_w, actual_h)
+                    detector.reset_temporal_state()
+                    if not ok_sw:
+                        set_toast(f"Không mở được {req_w}×{req_h}, giữ lại {actual_w}×{actual_h}", 3.5)
+                    elif actual_w == req_w and actual_h == req_h:
+                        set_toast(f"Đã đổi camera sang {actual_w}×{actual_h}", 3.0)
+                    else:
+                        set_toast(f"Camera dùng mức gần nhất: {actual_w}×{actual_h} (yêu cầu {req_w}×{req_h})", 4.0)
 
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                time.sleep(0.02)
-                continue
+            # 3. Acquire next frame from active source (Phone Web Server OR Local/URL VideoCapture)
+            if state["source_id"] == "phone_web":
+                frame = phone_server.get_latest_frame()
+                if frame is None:
+                    placeholder = _make_waiting_frame(
+                        "Dang cho Camera Dien Thoai (/phone)...",
+                        f"Quet ma QR hoac mo: {phone_server.url}",
+                    )
+                    if web_server is not None:
+                        web_server.update_cam_frame(placeholder, quality=80)
+                        web_server.update_state(
+                            {
+                                "active_meme_id": None,
+                                "raw_meme_id": None,
+                                "manual_meme_id": meme_ids[state["manual_idx"]] if 0 <= state["manual_idx"] < len(meme_ids) else None,
+                                "confidence": 0.0,
+                                "reason": f"Đang chờ điện thoại kết nối tới {phone_server.url}...",
+                                "source": "auto",
+                                "hold_progress": 0.0,
+                                "fps": 0.0,
+                                "cam_w": placeholder.shape[1],
+                                "cam_h": placeholder.shape[0],
+                                "res_presets": [f"{w}x{h}" for w, h in RES_PRESETS],
+                                "camera_source": state["source_id"],
+                                "camera_label": state["source_label"],
+                                "phone_connected": False,
+                                "phone_fps": 0.0,
+                                "hands": 0,
+                                "ml_gestures": "—",
+                                "cups": 0,
+                                "cup_held": False,
+                                "face_expressions": detector.face_expressions_enabled,
+                                "top_emotion": "—",
+                                "active_aus": "—",
+                                "is_talking": False,
+                                "mode": MODES[state["mode_idx"]],
+                                "engine": detector.detection_mode,
+                                "debug": state["debug"],
+                                "calibrated": detector.personal.baseline.calibrated,
+                                "trained_counts": {k: len(v) for k, v in detector.personal.samples.items()},
+                                "job": None,
+                                "toast": state["toast"] if time.monotonic() < state["toast_until"] else "",
+                            }
+                        )
+                    time.sleep(0.08)
+                    continue
+            else:
+                if cap is None:
+                    time.sleep(0.05)
+                    continue
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    time.sleep(0.02)
+                    continue
 
             state["cur_res"] = (frame.shape[1], frame.shape[0])
 
@@ -450,6 +651,10 @@ def main() -> int:
             manual_id = meme_ids[state["manual_idx"]] if 0 <= state["manual_idx"] < len(meme_ids) else None
             train_overlay = {"target_id": train_targets[state["train_idx"]]} if state["train_mode"] else None
             trained_counts = {k: len(v) for k, v in detector.personal.samples.items()}
+            shown_now = manual_id or result.active_meme_id
+            state["last_active_meme_id"] = shown_now
+            state["last_active_meme_name"] = name_map.get(shown_now, "") if shown_now else ""
+            state["last_reason"] = result.reason
 
             if web_server is not None:
                 # Stream clean HD webcam (with optional neon debug landmarks) + 20Hz SSE state!
@@ -475,6 +680,10 @@ def main() -> int:
                         "cam_w": frame.shape[1],
                         "cam_h": frame.shape[0],
                         "res_presets": [f"{w}x{h}" for w, h in RES_PRESETS],
+                        "camera_source": state["source_id"],
+                        "camera_label": state["source_label"],
+                        "phone_connected": phone_server.is_connected(),
+                        "phone_fps": round(phone_server.phone_fps(), 1),
                         "hands": len(sig.hands),
                         "ml_gestures": ml_str,
                         "cups": len(sig.cups),
@@ -592,7 +801,17 @@ def main() -> int:
                     cur = state["cur_res"]
                     idx = (RES_PRESETS.index(cur) + 1) % len(RES_PRESETS) if cur in RES_PRESETS else 3
                     state["pending_res"] = RES_PRESETS[idx]
-                    set_toast(f"Đang đổi camera sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                    set_toast(f"Đang đổi độ phân giải sang {RES_PRESETS[idx][0]}×{RES_PRESETS[idx][1]}...")
+                elif key in (ord("c"), ord("C")):
+                    cams = list_local_cameras(active_index=state["local_index"])
+                    state["local_cameras"] = cams
+                    if len(cams) >= 2:
+                        ids = [c["id"] for c in cams]
+                        nxt = ids[(ids.index(state["source_id"]) + 1) % len(ids)] if state["source_id"] in ids else ids[0]
+                        state["pending_source"] = nxt
+                        set_toast(f"Đang chuyển sang {nxt.replace('local:', 'Camera ')}...")
+                    else:
+                        set_toast("Chỉ tìm thấy 1 camera cục bộ (dùng Web để nối Camera ĐT)")
                 elif key in (ord("d"), ord("D")):
                     state["debug"] = not state["debug"]
                     set_toast(f"Debug: {'BẬT' if state['debug'] else 'TẮT'}")
@@ -627,7 +846,10 @@ def main() -> int:
     finally:
         if web_server is not None:
             web_server.stop()
-        cap.release()
+        phone_server.stop()
+        android_usb.stop()
+        if cap is not None:
+            cap.release()
         detector.close()
         if web_server is None:
             try:

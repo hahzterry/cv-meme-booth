@@ -22,9 +22,10 @@ models/
 memes/
 memes_catalog.json
 
-# Personal calibration / few-shot pose data & user snapshots
+# Personal calibration / few-shot pose data, local HTTPS certs & user snapshots
 personal_profile.json
 snapshots/
+certs/
 
 # Temporary exploration & preview artifacts
 imgflip_memes.json

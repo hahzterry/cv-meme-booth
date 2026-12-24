@@ -25,10 +25,12 @@ class WebStreamServer:
         control_handler: Callable[[str, str], dict],
         base_dir: Path | str | None = None,
         catalog: list[dict] | None = None,
+        cameras_provider: Callable[[], dict[str, Any]] | None = None,
     ):
         self.host = host
         self.port = port
         self._control_handler = control_handler
+        self._cameras_provider = cameras_provider
         self.base_dir = Path(base_dir) if base_dir is not None else Path(__file__).resolve().parent.parent
         self.web_dir = self.base_dir / "web"
         self.memes_dir = (self.base_dir / "memes").resolve()
@@ -88,6 +90,11 @@ class WebStreamServer:
                 if path == "/api/state":
                     with parent._lock:
                         data = parent._latest_state_json.encode("utf-8")
+                    self._send_bytes(data, "application/json; charset=utf-8")
+                    return
+                if path == "/api/cameras":
+                    cam_info = parent._cameras_provider() if parent._cameras_provider else {"local": []}
+                    data = json.dumps(cam_info, ensure_ascii=False).encode("utf-8")
                     self._send_bytes(data, "application/json; charset=utf-8")
                     return
 

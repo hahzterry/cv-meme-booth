@@ -360,6 +360,62 @@ def run_unit_tests():
         assert pm.predict(rock_frames[0], face_expressions_enabled=False)[0] is None
         print(f"[PASS] Personal ML + 512-dim LibreFace AU Embedding verified ({p_id}, sim={p_sim:.2f})!")
 
+    # Guard 6: Camera Sources (QR Code decode, Local V4L2 enum, Mode B HTTPS /phone roundtrip, Mode C Android USB status)
+    import ssl
+    from meme_filter.camera_sources import AndroidUsbCamManager, PhoneCameraServer, list_local_cameras
+    from meme_filter.qr_svg import encode_qr_matrix
+
+    # 6a. QR Code roundtrip via OpenCV QRCodeDetector
+    qr_url = "https://192.168.1.42:8766/phone"
+    qmat = encode_qr_matrix(qr_url)
+    qn = len(qmat)
+    qimg = np.full(((qn + 8) * 8, (qn + 8) * 8), 255, dtype=np.uint8)
+    for r_i, row in enumerate(qmat):
+        for c_i, val in enumerate(row):
+            if val:
+                qimg[(r_i + 4) * 8 : (r_i + 5) * 8, (c_i + 4) * 8 : (c_i + 5) * 8] = 0
+    decoded_qr, _, _ = cv2.QRCodeDetector().detectAndDecode(qimg)
+    assert decoded_qr == qr_url, f"QR decode mismatch: {decoded_qr!r} != {qr_url!r}"
+
+    # 6b. Local cameras & Android USB status
+    cams = list_local_cameras()
+    assert isinstance(cams, list)
+    usb_st = AndroidUsbCamManager().status()
+    assert "supported_os" in usb_st and "hints" in usb_st
+
+    # 6c. Mode B: Companion HTTPS PhoneCameraServer GET /phone + POST /phone/frame
+    with tempfile.TemporaryDirectory() as tmp:
+        psrv = PhoneCameraServer(
+            port=0,
+            base_dir=BASE_DIR,
+            status_provider=lambda: {"active_meme_id": "absolute_cinema", "active_meme_name": "Absolute Cinema", "reason": "ok"},
+            bind_host="127.0.0.1",
+        )
+        psrv.cert_dir = Path(tmp) / "certs"
+        pinfo = psrv.start()
+        try:
+            scheme = "https" if pinfo["https"] else "http"
+            base_p = f"{scheme}://127.0.0.1:{psrv.port}"
+            ctx = ssl._create_unverified_context() if pinfo["https"] else None
+            with urllib.request.urlopen(f"{base_p}/phone", timeout=5, context=ctx) as r:
+                assert r.status == 200 and b"Meme Booth" in r.read()
+            jpg_bytes = (BASE_DIR / "memes" / "absolute_cinema.jpg").read_bytes()
+            req_f = urllib.request.Request(
+                f"{base_p}/phone/frame",
+                data=jpg_bytes,
+                headers={"Content-Type": "image/jpeg"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_f, timeout=5, context=ctx) as r:
+                resp_f = json.loads(r.read().decode("utf-8"))
+                assert r.status == 200 and resp_f["ok"] is True and resp_f["active_meme_name"] == "Absolute Cinema"
+            assert psrv.is_connected() is True
+            got_frame = psrv.get_latest_frame()
+            assert got_frame is not None and got_frame.shape[0] > 100
+        finally:
+            psrv.stop()
+    print(f"[PASS] Camera sources verified (QR decoded, HTTPS /phone={pinfo['https']}, {len(cams)} local cams, Android USB status OK)!")
+
 
 def run_web_studio_and_gui_tests():
     # 1. Test Web Studio HTTP server routes + toggles
