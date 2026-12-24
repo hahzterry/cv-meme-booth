@@ -481,14 +481,38 @@ def main() -> int:
                         state["last_url"] = url_v
                         state["pending_source"] = f"url:{url_v}"
                         set_toast(f"Đang kết nối IP Camera: {url_v}...", 3.5)
+                elif value.startswith("android_usb_install"):
+                    facing = value.split(":", 1)[1] if ":" in value else None
+                    rw, rh = state["cur_res"]
+                    def _on_usb_ready(sink_idx: int):
+                        state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                        state["pending_source"] = f"local:{sink_idx}"
+                    _, msg_i = android_usb.install_dependencies(
+                        auto_start_facing=facing or None,
+                        size=f"{rw}x{rh}",
+                        on_started=_on_usb_ready,
+                    )
+                    set_toast(msg_i, 5.0)
                 elif value.startswith("android_usb:"):
                     facing = value.split(":", 1)[1] or "front"
                     rw, rh = state["cur_res"]
-                    ok_u, msg_u, sink_idx = android_usb.start(facing=facing, size=f"{rw}x{rh}")
-                    set_toast(msg_u, 4.5)
-                    if ok_u and sink_idx is not None:
-                        state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
-                        state["pending_source"] = f"local:{sink_idx}"
+                    st_u = android_usb.status()
+                    if st_u.get("supported_os") and (st_u.get("needs_install") or st_u.get("needs_modprobe")):
+                        def _on_usb_ready_auto(sink_idx: int):
+                            state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                            state["pending_source"] = f"local:{sink_idx}"
+                        _, msg_i = android_usb.install_dependencies(
+                            auto_start_facing=facing,
+                            size=f"{rw}x{rh}",
+                            on_started=_on_usb_ready_auto,
+                        )
+                        set_toast(msg_i, 5.0)
+                    else:
+                        ok_u, msg_u, sink_idx = android_usb.start(facing=facing, size=f"{rw}x{rh}")
+                        set_toast(msg_u, 4.5)
+                        if ok_u and sink_idx is not None:
+                            state["local_cameras"] = list_local_cameras(active_index=state["local_index"])
+                            state["pending_source"] = f"local:{sink_idx}"
                 elif value == "android_usb_stop":
                     android_usb.stop()
                     state["local_cameras"] = list_local_cameras(active_index=state["local_index"])

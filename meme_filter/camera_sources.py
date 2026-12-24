@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
 import shutil
 import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -575,13 +577,178 @@ class PhoneCameraServer:
         }
 
 
+_MODPROBE_LOOPBACK_CMD = (
+    'modprobe v4l2loopback devices=1 video_nr=10 card_label="Android USB Cam" exclusive_caps=1'
+)
+
+
+def _parse_os_release(text: str) -> dict[str, str]:
+    data: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        data[k.strip()] = v.strip().strip('"').strip("'")
+    return data
+
+
+def detect_linux_distro_plan(
+    os_release_text: str | None = None,
+    which_fn: Callable[[str], str | None] | None = None,
+    kernel_release: str | None = None,
+    headers_exist: bool | None = None,
+) -> dict[str, Any]:
+    """Detect the active Linux distribution & package manager and build the exact Mode C install plan
+    for `scrcpy`, `adb`, and `v4l2loopback` (including matching kernel headers when missing).
+    """
+    which = which_fn or shutil.which
+    if os_release_text is None:
+        osr_path = Path("/etc/os-release")
+        try:
+            os_release_text = osr_path.read_text(encoding="utf-8", errors="ignore") if osr_path.exists() else ""
+        except OSError:
+            os_release_text = ""
+
+    info = _parse_os_release(os_release_text)
+    distro_id = info.get("ID", "").lower()
+    id_like = info.get("ID_LIKE", "").lower().split()
+    tokens = {distro_id, *id_like}
+    pretty_name = info.get("PRETTY_NAME") or info.get("NAME") or "Linux"
+    short_name = pretty_name.split(" (")[0].strip()
+    if len(short_name) > 22:
+        short_name = (info.get("NAME") or distro_id.title() or "Linux")[:22]
+
+    kver = kernel_release if kernel_release is not None else platform.release()
+    if headers_exist is None:
+        headers_exist = Path(f"/lib/modules/{kver}/build").exists() if kver else True
+
+    def _arch_headers_pkg(kv: str) -> str:
+        low = kv.lower()
+        for flavor in ("cachyos", "zen", "lts", "hardened", "xanmod"):
+            if flavor in low:
+                return f"linux-{flavor}-headers"
+        return "linux-headers"
+
+    family = "unknown"
+    pkg_mgr = ""
+    pkgs: list[str] = []
+    root_cmd = ""
+    display_cmd = ""
+
+    if (tokens & {"arch", "cachyos", "endeavouros", "manjaro", "garuda", "artix", "steamos"}) or which("pacman"):
+        family = "arch"
+        pkg_mgr = "pacman"
+        pkgs = ["scrcpy", "android-tools", "v4l2loopback-dkms"]
+        if not headers_exist:
+            pkgs.append(_arch_headers_pkg(kver))
+        pkg_str = " ".join(pkgs)
+        root_cmd = f"pacman -S --needed --noconfirm {pkg_str}"
+        display_cmd = f"sudo pacman -S --needed {pkg_str}"
+    elif (tokens & {"ubuntu", "debian", "linuxmint", "pop", "elementary", "kali", "raspbian", "zorin"}) or which("apt-get"):
+        family = "debian"
+        pkg_mgr = "apt-get"
+        pkgs = ["scrcpy", "adb", "v4l2loopback-dkms", "v4l2loopback-utils"]
+        if not headers_exist and kver:
+            pkgs.append(f"linux-headers-{kver}")
+        pkg_str = " ".join(pkgs)
+        root_cmd = (
+            f"DEBIAN_FRONTEND=noninteractive apt-get update && "
+            f"DEBIAN_FRONTEND=noninteractive apt-get install -y {pkg_str}"
+        )
+        display_cmd = f"sudo apt update && sudo apt install -y {pkg_str}"
+    elif (tokens & {"fedora", "nobara", "rhel", "centos", "rocky", "almalinux"}) or which("dnf"):
+        family = "fedora"
+        pkg_mgr = "dnf"
+        pkgs = ["android-tools", "scrcpy", "v4l2loopback"]
+        if not headers_exist:
+            pkgs.append("kernel-devel")
+        pkg_str = " ".join(pkgs)
+        root_cmd = f"dnf install -y {pkg_str}"
+        display_cmd = f"sudo dnf install -y {pkg_str}"
+    elif (tokens & {"opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "sles"}) or which("zypper"):
+        family = "suse"
+        pkg_mgr = "zypper"
+        pkgs = ["scrcpy", "android-tools", "v4l2loopback-kmp-default"]
+        pkg_str = " ".join(pkgs)
+        root_cmd = f"zypper --non-interactive install {pkg_str}"
+        display_cmd = f"sudo zypper install -y {pkg_str}"
+    elif ("void" in tokens) or which("xbps-install"):
+        family = "void"
+        pkg_mgr = "xbps-install"
+        pkgs = ["scrcpy", "android-tools", "v4l2loopback"]
+        pkg_str = " ".join(pkgs)
+        root_cmd = f"xbps-install -Sy {pkg_str}"
+        display_cmd = f"sudo xbps-install -Sy {pkg_str}"
+    elif ("alpine" in tokens) or which("apk"):
+        family = "alpine"
+        pkg_mgr = "apk"
+        pkgs = ["scrcpy", "android-tools", "v4l2loopback"]
+        pkg_str = " ".join(pkgs)
+        root_cmd = f"apk add {pkg_str}"
+        display_cmd = f"sudo apk add {pkg_str}"
+
+    return {
+        "id": distro_id or "linux",
+        "name": short_name,
+        "pretty_name": pretty_name,
+        "family": family,
+        "pkg_manager": pkg_mgr,
+        "packages": pkgs,
+        "root_install_cmd": root_cmd,
+        "display_install_cmd": display_cmd,
+        "supported": bool(root_cmd),
+    }
+
+
+def _find_terminal_launcher(script_path: str) -> list[str] | None:
+    """Find an installed desktop terminal emulator to run interactive `sudo` as fallback if pkexec has no agent."""
+    candidates: list[tuple[str, list[str]]] = [
+        ("kitty", ["--title", "Meme Booth — Cài đặt Android USB Cam", "bash", script_path]),
+        ("alacritty", ["-t", "Meme Booth — Cài đặt Android USB Cam", "-e", "bash", script_path]),
+        ("konsole", ["-e", "bash", script_path]),
+        ("foot", ["-T", "Meme Booth — Cài đặt Android USB Cam", "bash", script_path]),
+        ("ghostty", ["-e", "bash", script_path]),
+        ("wezterm", ["start", "--", "bash", script_path]),
+        ("gnome-terminal", ["--wait", "--", "bash", script_path]),
+        ("xfce4-terminal", ["-e", f"bash {shlex.quote(script_path)}"]),
+        ("xterm", ["-T", "Meme Booth — Cài đặt Android USB Cam", "-e", "bash", script_path]),
+    ]
+    for bin_name, args in candidates:
+        exe = shutil.which(bin_name)
+        if exe:
+            return [exe, *args]
+    return None
+
+
 class AndroidUsbCamManager:
-    """Mode C (Android 12+ -> Linux): Manage `scrcpy --video-source=camera --v4l2-sink=/dev/videoX`."""
+    """Mode C (Android 12+ -> Linux): Auto-detect distro, install scrcpy/adb/v4l2loopback,
+    and manage `scrcpy --video-source=camera --v4l2-sink=/dev/videoX`.
+    """
 
     def __init__(self):
         self._proc: subprocess.Popen | None = None
         self._active_sink: str | None = None
         self._active_index: int | None = None
+        self._install_lock = threading.Lock()
+        self._install_thread: threading.Thread | None = None
+        self._install_state: str = "idle"  # "idle" | "running" | "done" | "error"
+        self._install_msg: str = ""
+        self._distro_plan: dict[str, Any] = (
+            detect_linux_distro_plan() if platform.system() == "Linux" else {"name": platform.system(), "supported": False}
+        )
+
+    def _has_loopback_module(self) -> bool:
+        if platform.system() != "Linux":
+            return False
+        modinfo = shutil.which("modinfo") or ("/usr/sbin/modinfo" if Path("/usr/sbin/modinfo").exists() else None)
+        if not modinfo:
+            return False
+        try:
+            res = subprocess.run([modinfo, "v4l2loopback"], capture_output=True, timeout=3)
+            return res.returncode == 0
+        except Exception:
+            return False
 
     def _find_loopback_sinks(self) -> list[dict[str, Any]]:
         if platform.system() != "Linux":
@@ -617,52 +784,214 @@ class AndroidUsbCamManager:
     def is_running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
+    def is_installing(self) -> bool:
+        with self._install_lock:
+            return self._install_state == "running"
+
     def status(self) -> dict[str, Any]:
         is_linux = platform.system() == "Linux"
+        plan = self._distro_plan
         has_adb = bool(shutil.which("adb")) if is_linux else False
         has_scrcpy = bool(shutil.which("scrcpy")) if is_linux else False
         sinks = self._find_loopback_sinks() if is_linux else []
+        has_loopback_mod = bool(sinks) or (self._has_loopback_module() if is_linux else False)
         adb_devs = self._adb_devices() if has_adb else []
+
+        needs_install = is_linux and (not has_adb or not has_scrcpy or not has_loopback_mod)
+        needs_modprobe = is_linux and (not bool(sinks))
         ready = is_linux and has_adb and has_scrcpy and bool(sinks) and bool(adb_devs)
 
         missing_hints: list[str] = []
         if not is_linux:
             missing_hints.append("Chế độ USB scrcpy hiện chỉ hỗ trợ Linux.")
         else:
-            if not has_scrcpy or not has_adb:
-                missing_hints.append("Cài gói: sudo pacman -S scrcpy android-tools v4l2loopback-dkms")
-            if not sinks:
-                missing_hints.append(
-                    'Nạp cam ảo: sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="Android USB Cam" exclusive_caps=1'
-                )
+            if needs_install:
+                if plan.get("display_install_cmd"):
+                    missing_hints.append(f"Cài gói ({plan['name']}): {plan['display_install_cmd']}")
+                else:
+                    missing_hints.append("Cài gói thủ công: scrcpy, android-tools/adb, v4l2loopback-dkms")
+            if needs_modprobe:
+                missing_hints.append(f"Nạp cam ảo: sudo {_MODPROBE_LOOPBACK_CMD}")
             if has_adb and not adb_devs:
                 missing_hints.append("Bật USB Debugging trên điện thoại Android 12+ và cắm cáp USB.")
 
+        with self._install_lock:
+            inst_state = self._install_state
+            inst_msg = self._install_msg
+
         return {
             "supported_os": is_linux,
+            "distro": {
+                "name": plan.get("name", platform.system()),
+                "family": plan.get("family", "unknown"),
+                "pkg_manager": plan.get("pkg_manager", ""),
+                "display_install_cmd": plan.get("display_install_cmd", ""),
+                "supported": bool(plan.get("supported")),
+            },
             "has_adb": has_adb,
             "has_scrcpy": has_scrcpy,
+            "has_loopback_mod": has_loopback_mod,
+            "needs_install": needs_install,
+            "needs_modprobe": needs_modprobe,
             "sinks": sinks,
             "adb_devices": adb_devs,
             "ready": ready,
             "running": self.is_running(),
+            "installing": inst_state == "running",
+            "install_state": inst_state,
+            "install_message": inst_msg,
             "active_sink": self._active_sink if self.is_running() else None,
             "active_index": self._active_index if self.is_running() else None,
             "hints": missing_hints,
         }
 
+    def install_dependencies(
+        self,
+        auto_start_facing: str | None = None,
+        size: str = "1280x720",
+        on_started: Callable[[int], None] | None = None,
+    ) -> tuple[bool, str]:
+        """Auto-detect Linux distro, install missing packages & load v4l2loopback asynchronously."""
+        st = self.status()
+        if not st["supported_os"]:
+            return False, "Tự cài USB Cam chỉ hỗ trợ trên Linux."
+
+        with self._install_lock:
+            if self._install_state == "running":
+                return True, self._install_msg or "Đang cài đặt thư viện USB Cam..."
+
+        plan = self._distro_plan
+        steps: list[str] = []
+        if st["needs_install"]:
+            if not plan.get("root_install_cmd"):
+                return (
+                    False,
+                    f"Không nhận diện được trình quản lý gói cho {plan.get('name', 'Linux')}. Hãy cài scrcpy, adb, v4l2loopback thủ công.",
+                )
+            steps.append(plan["root_install_cmd"])
+        if st["needs_modprobe"] or st["needs_install"]:
+            steps.append(_MODPROBE_LOOPBACK_CMD)
+
+        if not steps:
+            if auto_start_facing:
+                ok_s, msg_s, s_idx = self.start(facing=auto_start_facing, size=size)
+                if ok_s and s_idx is not None and on_started:
+                    on_started(s_idx)
+                return ok_s, msg_s
+            return True, "Thư viện scrcpy, adb & v4l2loopback đã sẵn sàng!"
+
+        root_cmd = " && ".join(steps)
+        action_lbl = (
+            f"cài thư viện cho {plan['name']} ({plan['pkg_manager']})"
+            if st["needs_install"]
+            else "nạp module cam ảo v4l2loopback"
+        )
+
+        with self._install_lock:
+            self._install_state = "running"
+            self._install_msg = f"Đang {action_lbl} — nhập mật khẩu quản trị nếu hộp thoại hiện lên..."
+
+        def _worker():
+            ok = False
+            err_detail = ""
+            cancelled = False
+            try:
+                is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+                if is_root:
+                    r = subprocess.run(["sh", "-c", root_cmd], capture_output=True, text=True, timeout=600)
+                    ok = r.returncode == 0
+                    err_detail = (r.stderr or r.stdout or "").strip()
+                elif shutil.which("sudo") and subprocess.run(["sudo", "-n", "true"], capture_output=True, timeout=3).returncode == 0:
+                    r = subprocess.run(["sudo", "-n", "sh", "-c", root_cmd], capture_output=True, text=True, timeout=600)
+                    ok = r.returncode == 0
+                    err_detail = (r.stderr or r.stdout or "").strip()
+                else:
+                    tried_pkexec_no_agent = False
+                    if shutil.which("pkexec"):
+                        r = subprocess.run(["pkexec", "sh", "-c", root_cmd], capture_output=True, text=True, timeout=600)
+                        if r.returncode == 0:
+                            ok = True
+                        elif r.returncode == 126:
+                            cancelled = True
+                            err_detail = "Bạn đã hủy nhập mật khẩu quản trị."
+                        else:
+                            combined = (r.stderr or r.stdout or "").strip()
+                            if r.returncode == 127 or "authentication agent" in combined.lower() or "no authorization" in combined.lower():
+                                tried_pkexec_no_agent = True
+                            else:
+                                err_detail = combined
+
+                    if not ok and not cancelled and (tried_pkexec_no_agent or not shutil.which("pkexec")):
+                        # Fallback: open user's desktop terminal to run interactive `sudo`
+                        with tempfile.NamedTemporaryFile("w", suffix=".sh", prefix="meme_usb_install_", delete=False) as tf:
+                            tf.write("#!/usr/bin/env bash\n")
+                            tf.write(f'echo "=== Meme Booth: {action_lbl} ==="\n')
+                            tf.write(f"sudo sh -c {shlex.quote(root_cmd)}\n")
+                            tf.write("rc=$?\n")
+                            tf.write('if [ "$rc" -eq 0 ]; then echo "[OK] Hoàn tất! Cửa sổ sẽ tự đóng sau 2s..."; sleep 2; ')
+                            tf.write('else echo "[LỖI] Mã thoát $rc. Nhấn Enter để đóng..."; read -r _; fi\n')
+                            tf.write("exit $rc\n")
+                            tmp_script = tf.name
+                        os.chmod(tmp_script, 0o700)
+                        term_cmd = _find_terminal_launcher(tmp_script)
+                        if term_cmd:
+                            with self._install_lock:
+                                self._install_msg = f"Đã mở cửa sổ Terminal ({Path(term_cmd[0]).name}) để nhập mật khẩu sudo..."
+                            try:
+                                r2 = subprocess.run(term_cmd, timeout=600)
+                                ok = r2.returncode == 0
+                                if not ok:
+                                    err_detail = "Cài đặt trong Terminal chưa hoàn tất (kiểm tra cửa sổ terminal)."
+                            finally:
+                                try:
+                                    os.unlink(tmp_script)
+                                except OSError:
+                                    pass
+                        else:
+                            try:
+                                os.unlink(tmp_script)
+                            except OSError:
+                                pass
+                            err_detail = f"Không có hộp thoại Polkit hoặc Terminal. Hãy chạy tay: {plan.get('display_install_cmd', root_cmd)}"
+            except subprocess.TimeoutExpired:
+                err_detail = "Quá thời gian cài đặt (timeout)."
+            except Exception as e:
+                err_detail = str(e)
+
+            # Re-verify actual availability after command finishes
+            post = self.status()
+            if ok or (not post["needs_install"] and not post["needs_modprobe"]):
+                final_msg = f"Đã sẵn sàng trên {plan['name']} (adb, scrcpy & cam ảo /dev/video10)!"
+                if auto_start_facing:
+                    if post["adb_devices"]:
+                        ok_s, msg_s, s_idx = self.start(facing=auto_start_facing, size=size)
+                        final_msg = msg_s
+                        if ok_s and s_idx is not None and on_started:
+                            on_started(s_idx)
+                    else:
+                        final_msg = f"Cài & nạp cam ảo xong cho {plan['name']}! Cắm Android USB Debugging rồi bấm Bật USB Cam."
+                with self._install_lock:
+                    self._install_state = "done"
+                    self._install_msg = final_msg
+            else:
+                tail = err_detail.splitlines()[-1] if err_detail else "Cài đặt thất bại"
+                with self._install_lock:
+                    self._install_state = "error"
+                    self._install_msg = tail[:180]
+
+        self._install_thread = threading.Thread(target=_worker, daemon=True)
+        self._install_thread.start()
+        return True, f"Đang {action_lbl}..."
+
     def start(self, facing: str = "front", size: str = "1280x720") -> tuple[bool, str, int | None]:
         st = self.status()
         if not st["supported_os"]:
             return False, "Cách C (scrcpy USB) hiện chỉ hỗ trợ trên Linux.", None
-        if not st["has_scrcpy"] or not st["has_adb"]:
-            return False, "Chưa cài scrcpy/adb. Chạy: sudo pacman -S scrcpy android-tools v4l2loopback-dkms", None
-        if not st["sinks"]:
-            return (
-                False,
-                'Chưa nạp v4l2loopback. Chạy: sudo modprobe v4l2loopback devices=1 video_nr=10 card_label="Android USB Cam" exclusive_caps=1',
-                None,
-            )
+        if st["needs_install"]:
+            cmd_hint = st["distro"].get("display_install_cmd") or "scrcpy + adb + v4l2loopback"
+            return False, f"Chưa cài đủ gói ({st['distro']['name']}). Bấm nút Cài gói hoặc chạy: {cmd_hint}", None
+        if st["needs_modprobe"]:
+            return False, f"Chưa nạp v4l2loopback. Bấm Nạp cam ảo hoặc chạy: sudo {_MODPROBE_LOOPBACK_CMD}", None
         if not st["adb_devices"]:
             return False, "Chưa thấy điện thoại Android (bật USB Debugging và chấp nhận trên điện thoại).", None
 

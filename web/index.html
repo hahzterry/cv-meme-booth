@@ -23,8 +23,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meme Booth — Phòng chụp bắt pose tự động</title>
-  <link rel="stylesheet" href="/styles.css?v=10" />
-  <script defer src="/app.js?v=10"></script>
+  <link rel="stylesheet" href="/styles.css?v=12" />
+  <script defer src="/app.js?v=12"></script>
 </head>
 <body>
   <div class="zine-sheet">
@@ -91,12 +91,14 @@
               <div class="sub-block">
                 <div class="sub-title">Cách C · USB Android 12+ → Linux (scrcpy)</div>
                 <div class="usb-chips" id="usbStatusChips"></div>
+                <div class="usb-install-msg hidden" id="usbInstallMsg"></div>
                 <div class="usb-hints" id="usbHints"></div>
-                <div class="res-pop-actions">
+                <div class="res-pop-actions usb-actions">
                   <select class="zine-select zine-select-sm" id="usbFacingSel" aria-label="Ống kính Android">
                     <option value="front">Cam trước</option>
                     <option value="back">Cam sau</option>
                   </select>
+                  <button type="button" class="zine-btn zine-btn-cobalt zine-btn-sm hidden" id="btnInstallAndroidUsb">Cài gói tự động</button>
                   <button type="button" class="zine-btn zine-btn-lemon zine-btn-sm" id="btnStartAndroidUsb">Bật USB Cam</button>
                   <button type="button" class="zine-btn zine-btn-sm hidden" id="btnStopAndroidUsb">Dừng</button>
                 </div>

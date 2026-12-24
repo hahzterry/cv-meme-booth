@@ -450,11 +450,26 @@ def run_unit_tests():
     decoded_qr, _, _ = cv2.QRCodeDetector().detectAndDecode(qimg)
     assert decoded_qr == qr_url, f"QR decode mismatch: {decoded_qr!r} != {qr_url!r}"
 
-    # 6b. Local cameras & Android USB status
+    # 6b. Local cameras, Multi-Distro Linux Detector & Android USB status
+    from meme_filter.camera_sources import detect_linux_distro_plan
     cams = list_local_cameras()
     assert isinstance(cams, list)
     usb_st = AndroidUsbCamManager().status()
-    assert "supported_os" in usb_st and "hints" in usb_st
+    assert "supported_os" in usb_st and "hints" in usb_st and "distro" in usb_st
+
+    no_which = lambda _name: None
+    p_cachy = detect_linux_distro_plan('ID=cachyos\nID_LIKE=arch\nPRETTY_NAME="CachyOS"', which_fn=no_which, kernel_release="7.4.0-2-cachyos", headers_exist=False)
+    assert p_cachy["family"] == "arch" and p_cachy["pkg_manager"] == "pacman" and "linux-cachyos-headers" in p_cachy["packages"]
+    p_ubu = detect_linux_distro_plan('ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04.1 LTS"', which_fn=no_which, kernel_release="6.8.0-45-generic", headers_exist=False)
+    assert p_ubu["family"] == "debian" and p_ubu["pkg_manager"] == "apt-get" and "linux-headers-6.8.0-45-generic" in p_ubu["packages"]
+    p_fed = detect_linux_distro_plan('ID=fedora\nPRETTY_NAME="Fedora Linux 41"', which_fn=no_which, kernel_release="6.11.0", headers_exist=False)
+    assert p_fed["family"] == "fedora" and p_fed["pkg_manager"] == "dnf" and "kernel-devel" in p_fed["packages"]
+    p_suse = detect_linux_distro_plan('ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"', which_fn=no_which, headers_exist=True)
+    assert p_suse["family"] == "suse" and p_suse["pkg_manager"] == "zypper"
+    p_void = detect_linux_distro_plan('ID=void\nPRETTY_NAME="Void Linux"', which_fn=no_which, headers_exist=True)
+    assert p_void["family"] == "void" and p_void["pkg_manager"] == "xbps-install"
+    p_alp = detect_linux_distro_plan('ID=alpine\nPRETTY_NAME="Alpine Linux"', which_fn=no_which, headers_exist=True)
+    assert p_alp["family"] == "alpine" and p_alp["pkg_manager"] == "apk"
 
     # 6c. Mode B: Companion HTTPS PhoneCameraServer GET /phone + POST /phone/frame + non-blocking TLS preconnect
     import socket

@@ -483,6 +483,31 @@ button, input, select {
   gap: 4px;
 }
 
+.usb-install-msg {
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--lemon);
+  color: var(--ink);
+}
+
+.usb-install-msg.is-done {
+  background: #DCFCE7;
+  color: #14532D;
+}
+
+.usb-install-msg.is-error {
+  background: #FFE4E6;
+  color: #881337;
+}
+
+.usb-actions {
+  flex-wrap: wrap;
+}
+
 .usb-hint-code {
   font-family: var(--font-mono);
   font-size: 0.68rem;
@@ -595,6 +620,21 @@ button, input, select {
 
 .zine-btn-rec:hover {
   background: #BE123C;
+}
+
+.zine-btn-cobalt {
+  background: var(--cobalt);
+  color: #FFFFFF;
+}
+
+.zine-btn-cobalt:hover {
+  background: #1E40AF;
+}
+
+.zine-btn:disabled,
+.zine-btn-cobalt:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .zine-btn-sm {

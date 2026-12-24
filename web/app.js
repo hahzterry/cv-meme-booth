@@ -47,8 +47,10 @@
   const camUrlInput = document.getElementById("camUrlInput");
   const btnConnectUrl = document.getElementById("btnConnectUrl");
   const usbStatusChips = document.getElementById("usbStatusChips");
+  const usbInstallMsg = document.getElementById("usbInstallMsg");
   const usbHints = document.getElementById("usbHints");
   const usbFacingSel = document.getElementById("usbFacingSel");
+  const btnInstallAndroidUsb = document.getElementById("btnInstallAndroidUsb");
   const btnStartAndroidUsb = document.getElementById("btnStartAndroidUsb");
   const btnStopAndroidUsb = document.getElementById("btnStopAndroidUsb");
 
@@ -158,11 +160,13 @@
       camUrlInput.value = info.last_url;
     }
 
-    // 4. Mode C — Android USB (Linux scrcpy)
+    // 4. Mode C — Android USB (Linux scrcpy + auto distro installer)
     const usb = info.android_usb || {};
+    const distro = usb.distro || {};
+    const distroLabel = distro.name ? `${distro.name}${distro.pkg_manager ? " · " + distro.pkg_manager : ""}` : "Linux";
     usbStatusChips.innerHTML = "";
     const chipItems = [
-      ["Linux", Boolean(usb.supported_os)],
+      [distroLabel, Boolean(usb.supported_os)],
       ["adb", Boolean(usb.has_adb)],
       ["scrcpy", Boolean(usb.has_scrcpy)],
       ["v4l2loopback", Boolean(usb.sinks && usb.sinks.length)],
@@ -175,6 +179,19 @@
       usbStatusChips.appendChild(sp);
     });
 
+    if (usbInstallMsg) {
+      const stName = usb.install_state || "idle";
+      const msgTxt = usb.install_message || "";
+      if (stName !== "idle" && msgTxt) {
+        usbInstallMsg.textContent = msgTxt;
+        usbInstallMsg.classList.remove("hidden", "is-done", "is-error");
+        if (stName === "done") usbInstallMsg.classList.add("is-done");
+        else if (stName === "error") usbInstallMsg.classList.add("is-error");
+      } else {
+        usbInstallMsg.classList.add("hidden");
+      }
+    }
+
     usbHints.innerHTML = "";
     (usb.hints || []).forEach((h) => {
       const div = document.createElement("div");
@@ -182,6 +199,21 @@
       div.textContent = h;
       usbHints.appendChild(div);
     });
+
+    const isInstalling = Boolean(usb.installing);
+    const needsSetup = Boolean(usb.supported_os && (usb.needs_install || usb.needs_modprobe));
+    if (btnInstallAndroidUsb) {
+      btnInstallAndroidUsb.classList.toggle("hidden", !needsSetup && !isInstalling);
+      btnInstallAndroidUsb.disabled = isInstalling;
+      if (isInstalling) {
+        btnInstallAndroidUsb.textContent = "Đang cài...";
+      } else if (usb.needs_install) {
+        btnInstallAndroidUsb.textContent = `Cài gói (${distro.name || "Linux"})`;
+      } else {
+        btnInstallAndroidUsb.textContent = "Nạp cam ảo";
+      }
+    }
+    btnStartAndroidUsb.disabled = isInstalling;
     btnStopAndroidUsb.classList.toggle("hidden", !usb.running);
     btnStartAndroidUsb.textContent = usb.running ? "Khởi động lại USB" : "Bật USB Cam";
   }
@@ -260,6 +292,13 @@
   camUrlInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") btnConnectUrl.click();
   });
+
+  if (btnInstallAndroidUsb) {
+    btnInstallAndroidUsb.addEventListener("click", async () => {
+      const resp = await sendControl("camera_source", "android_usb_install");
+      if (resp && resp.cameras) renderCamerasInfo(resp.cameras);
+    });
+  }
 
   btnStartAndroidUsb.addEventListener("click", async () => {
     const resp = await sendControl("camera_source", `android_usb:${usbFacingSel.value}`);
