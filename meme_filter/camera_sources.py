@@ -211,7 +211,9 @@ def open_local_camera(cam_index: int, width: int, height: int) -> cv2.VideoCaptu
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     cap.set(cv2.CAP_PROP_FPS, 30)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    # V4L2 requires >=2 mmap buffers (double-buffering) so USB DMA fills buffer B while OpenCV
+    # decodes buffer A; BUFFERSIZE=1 starves uvcvideo and halves 30 FPS straight down to 15 FPS!
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 2 if system == "Linux" else 1)
     if system == "Linux":
         _linux_unlock_30fps(cam_index)
 
