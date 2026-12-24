@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from meme_filter.camera_sources import (
     open_local_camera,
     open_url_camera,
 )
-from meme_filter.detector import MemeDetector
+from meme_filter.detector import DetectionResult, FrameSignals, MemeDetector
 from meme_filter.personal_model import NEUTRAL_CLASS
 from meme_filter.renderer import MemeRenderer, draw_debug_on_cam
 from meme_filter.web_server import WebStreamServer
@@ -153,6 +154,81 @@ def _make_waiting_frame(title: str, subtitle: str, width: int = 1280, height: in
     return frame
 
 
+class AsyncCVWorker:
+    """Runs MemeDetector.process_frame() on a dedicated background thread (1-slot latest-frame).
+
+    Keeps webcam capture & MJPEG display locked to full 30 FPS hardware rate (preventing V4L2
+    frame-skip quantization down to 15 FPS) while running AI detection continuously at max speed.
+    """
+
+    def __init__(self, detector: MemeDetector):
+        self.detector = detector
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self.det_lock = threading.Lock()
+        self._pending: tuple[np.ndarray, float] | None = None
+        self._latest_result: DetectionResult = DetectionResult(
+            active_meme_id=None,
+            raw_meme_id=None,
+            confidence=0.0,
+            reason="Đang chờ tạo dáng...",
+            signals=FrameSignals(),
+        )
+        self._result_seq: int = 0
+        self._running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def submit(self, frame_bgr: np.ndarray, now: float) -> None:
+        with self._cond:
+            self._pending = (frame_bgr, now)
+            self._cond.notify()
+
+    def latest(self) -> tuple[DetectionResult, int]:
+        with self._lock:
+            return self._latest_result, self._result_seq
+
+    def reset(self) -> None:
+        with self._lock:
+            self._pending = None
+        with self.det_lock:
+            self.detector.reset_temporal_state()
+        with self._lock:
+            self._latest_result = DetectionResult(
+                active_meme_id=None,
+                raw_meme_id=None,
+                confidence=0.0,
+                reason="Đang chờ tạo dáng...",
+                signals=FrameSignals(),
+            )
+            self._result_seq += 1
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while self._running and self._pending is None:
+                    self._cond.wait(timeout=0.25)
+                if not self._running:
+                    return
+                item = self._pending
+                self._pending = None
+            frame_bgr, ts = item
+            try:
+                with self.det_lock:
+                    res = self.detector.process_frame(frame_bgr, now=ts)
+            except Exception:
+                continue
+            with self._lock:
+                self._latest_result = res
+                self._result_seq += 1
+
+    def stop(self) -> None:
+        with self._cond:
+            self._running = False
+            self._cond.notify_all()
+        self._thread.join(timeout=2.0)
+
+
 def switch_camera_resolution(
     cap: cv2.VideoCapture,
     cam_index: int,
@@ -252,6 +328,10 @@ def main() -> int:
         "last_reason": "",
     }
 
+    cv_worker = AsyncCVWorker(detector)
+    cam_fps_times: deque[float] = deque(maxlen=25)
+    last_phone_ts: float = 0.0
+
     android_usb = AndroidUsbCamManager()
     phone_server = PhoneCameraServer(
         port=args.phone_port,
@@ -324,7 +404,8 @@ def main() -> int:
                 state["manual_idx"] = -1
                 start_recording(value)
             elif key == "clear_train" and value in train_targets:
-                detector.personal.clear_class(value)
+                with cv_worker.det_lock:
+                    detector.personal.clear_class(value)
                 set_toast(f"Đã xóa mẫu đã học của {name_map.get(value, value)}")
             elif key == "preview":
                 if not value:
@@ -481,7 +562,8 @@ def main() -> int:
                     state["source_id"] = "phone_web"
                     state["source_label"] = "ĐT · QR Web"
                     state["local_index"] = None
-                    detector.reset_temporal_state()
+                    cv_worker.reset()
+                    cam_fps_times.clear()
                     set_toast("Đã chuyển sang Camera Điện Thoại — quét QR & bấm Bật camera trên ĐT", 4.0)
                 elif pending_src.startswith("local:"):
                     new_idx = int(pending_src.split(":", 1)[1])
@@ -496,7 +578,8 @@ def main() -> int:
                             else f"Cam {new_idx}"
                         )
                         state["source_label"] = short_nm
-                        detector.reset_temporal_state()
+                        cv_worker.reset()
+                        cam_fps_times.clear()
                         set_toast(f"Đã chuyển sang {cam_entry['name'] if cam_entry else short_nm}", 3.0)
                     except RuntimeError as e:
                         set_toast(f"{e} — giữ lại nguồn cũ", 4.0)
@@ -512,7 +595,8 @@ def main() -> int:
                         state["source_id"] = pending_src
                         state["source_label"] = "IP Camera"
                         state["local_index"] = None
-                        detector.reset_temporal_state()
+                        cv_worker.reset()
+                        cam_fps_times.clear()
                         set_toast(f"Đã kết nối IP Camera: {url_v}", 3.5)
                     except RuntimeError as e:
                         set_toast(f"{e} — quay lại nguồn cũ", 4.5)
@@ -536,7 +620,8 @@ def main() -> int:
                         cap, state["local_index"], req_w, req_h, prev_w, prev_h
                     )
                     state["cur_res"] = (actual_w, actual_h)
-                    detector.reset_temporal_state()
+                    cv_worker.reset()
+                    cam_fps_times.clear()
                     if not ok_sw:
                         set_toast(f"Không mở được {req_w}×{req_h}, giữ lại {actual_w}×{actual_h}", 3.5)
                     elif actual_w == req_w and actual_h == req_h:
@@ -590,6 +675,11 @@ def main() -> int:
                         )
                     time.sleep(0.08)
                     continue
+                cur_phone_ts = phone_server._last_frame_ts
+                if cur_phone_ts == last_phone_ts:
+                    time.sleep(0.012)
+                    continue
+                last_phone_ts = cur_phone_ts
             else:
                 if cap is None:
                     time.sleep(0.05)
@@ -605,7 +695,16 @@ def main() -> int:
                 frame = cv2.flip(frame, 1)
 
             now = time.monotonic()
-            result = detector.process_frame(frame, now=now)
+            cam_fps_times.append(now)
+            cam_fps = 0.0
+            if len(cam_fps_times) >= 2:
+                dt_c = cam_fps_times[-1] - cam_fps_times[0]
+                if dt_c > 1e-3:
+                    cam_fps = (len(cam_fps_times) - 1) / dt_c
+
+            # Non-blocking submit to background CV worker so capture + MJPEG stays locked at full 30 FPS!
+            cv_worker.submit(frame, now)
+            result, res_seq = cv_worker.latest()
 
             banner_overlay = None
             job = state["job"]
@@ -625,7 +724,9 @@ def main() -> int:
                         "progress": 1.0 - rem / 0.9,
                     }
                 elif now < job["end_at"]:
-                    job["samples"].append(result.signals)
+                    if res_seq > 0 and res_seq != job.get("last_seq", -1):
+                        job["samples"].append(result.signals)
+                        job["last_seq"] = res_seq
                     total_d = max(job["end_at"] - job["prep_end"], 0.1)
                     banner_overlay = {
                         "phase": "recording",
@@ -640,10 +741,12 @@ def main() -> int:
                 else:
                     samples = job["samples"]
                     if job["kind"] == "calibrate":
-                        detector.personal.set_baseline_from_frames(samples)
+                        with cv_worker.det_lock:
+                            detector.personal.set_baseline_from_frames(samples)
                         set_toast(f"Đã lưu mẫu NEUTRAL ({len(samples)} khung hình)!", 4.0)
                     else:
-                        cnt = detector.personal.add_recorded_batch(target_id, samples, replace=False)
+                        with cv_worker.det_lock:
+                            cnt = detector.personal.add_recorded_batch(target_id, samples, replace=False)
                         set_toast(f"Đã học xong '{target_label}' (tổng {cnt} mẫu)!", 4.0)
                     state["job"] = None
 
@@ -655,9 +758,10 @@ def main() -> int:
             state["last_active_meme_id"] = shown_now
             state["last_active_meme_name"] = name_map.get(shown_now, "") if shown_now else ""
             state["last_reason"] = result.reason
+            display_fps = phone_server.phone_fps() if state["source_id"] == "phone_web" else cam_fps
 
             if web_server is not None:
-                # Stream clean HD webcam (with optional neon debug landmarks) + 20Hz SSE state!
+                # Stream clean HD webcam (with optional zine debug landmarks) at full native 30 FPS!
                 cam_out = draw_debug_on_cam(frame, result) if state["debug"] else frame
                 web_server.update_cam_frame(cam_out)
 
@@ -676,7 +780,8 @@ def main() -> int:
                         "reason": result.reason,
                         "source": result.source,
                         "hold_progress": round(result.hold_progress, 3),
-                        "fps": round(result.fps, 1),
+                        "fps": round(display_fps, 1),
+                        "cv_fps": round(result.fps, 1),
                         "cam_w": frame.shape[1],
                         "cam_h": frame.shape[0],
                         "res_presets": [f"{w}x{h}" for w, h in RES_PRESETS],
@@ -789,7 +894,8 @@ def main() -> int:
                     start_recording(train_targets[state["train_idx"]])
                 elif key in (ord("x"), ord("X")) and state["train_mode"]:
                     tid = train_targets[state["train_idx"]]
-                    detector.personal.clear_class(tid)
+                    with cv_worker.det_lock:
+                        detector.personal.clear_class(tid)
                     set_toast(f"Đã xóa mẫu của '{name_map.get(tid, tid)}'")
                 elif key in (ord("n"), ord("N")) and state["train_mode"]:
                     state["train_idx"] = 0
@@ -844,6 +950,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        cv_worker.stop()
         if web_server is not None:
             web_server.stop()
         phone_server.stop()

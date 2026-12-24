@@ -1308,11 +1308,11 @@ class MemeDetector:
             )
         )
 
-        # Upgraded: YOLO11n ONNX specialized for COCO cup / wine glass
+        # Upgraded: YOLO11n ONNX specialized for COCO cup / wine glass (2 threads to avoid CPU contention)
         self.cup_detector = YoloCupDetector(
             model_path=self.models_dir / "yolo11n.onnx",
             score_threshold=0.44,
-            num_threads=4,
+            num_threads=2,
         )
 
         # Upgraded V3: Option 1 (EmotiEffLib ONNX) + Option 2 (LibreFace 2.0 FACS AU ONNX)
@@ -1321,7 +1321,11 @@ class MemeDetector:
         # Personal Baseline + Few-Shot ML Classifier (V3 with LibreFace 512-dim AU embedding fusion)
         self.personal = PersonalMemeClassifier(profile_path=profile_path)
 
-        self._pool = ThreadPoolExecutor(max_workers=4)
+        # Dedicated pools: 3 MediaPipe workers + 2 non-blocking background ONNX workers (YOLO + FaceExpr)
+        self._pool = ThreadPoolExecutor(max_workers=3)
+        self._bg_pool = ThreadPoolExecutor(max_workers=2)
+        self._bg_cup_fut = None
+        self._bg_fx_fut = None
         self.motion_tracker = SixSevenMotionTracker()
         self.speech_tracker = SpeechMotionTracker()
         self.smoother = MemeSmoother(enter_sec=0.28, exit_grace_sec=0.36, vote_window=7, min_votes=5)
@@ -1344,6 +1348,8 @@ class MemeDetector:
         self._cup_streak = 0
         self._last_face_expr = None
         self._eyes_closed_since = None
+        self._bg_cup_fut = None
+        self._bg_fx_fut = None
 
     def extract_signals(
         self,
@@ -1357,12 +1363,14 @@ class MemeDetector:
         self._frame_idx += 1
 
         h_img, w_img = bgr_frame.shape[:2]
-        if w_img > 640:
-            scale = 640.0 / w_img
-            work_bgr = cv2.resize(bgr_frame, (640, max(1, int(h_img * scale))), interpolation=cv2.INTER_AREA)
+        # 480px width matches MediaPipe's internal 192-256px CNNs with ~40% less resize/RGB overhead
+        mp_target_w = 480 if self.video_mode else 640
+        if w_img > mp_target_w:
+            scale = mp_target_w / float(w_img)
+            mp_bgr = cv2.resize(bgr_frame, (mp_target_w, max(1, int(h_img * scale))), interpolation=cv2.INTER_AREA)
         else:
-            work_bgr = bgr_frame
-        rgb = cv2.cvtColor(work_bgr, cv2.COLOR_BGR2RGB)
+            mp_bgr = bgr_frame
+        rgb = cv2.cvtColor(mp_bgr, cv2.COLOR_BGR2RGB)
         mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
         run_cup = force_cup_check or (self.cup_detect_every <= 1) or (self._frame_idx % self.cup_detect_every == 1)
@@ -1378,7 +1386,40 @@ class MemeDetector:
             fut_hand = self._pool.submit(self.gesture_recognizer.recognize, mp_img)
             fut_pose = self._pool.submit(self.pose_landmarker.detect, mp_img)
 
-        fut_cup = self._pool.submit(self.cup_detector.detect, work_bgr) if run_cup else None
+        # In real-time video mode, run YOLO11n Cup asynchronously in background so it NEVER stalls 30 FPS!
+        sync_cup_fut = None
+        if force_cup_check or not self.video_mode:
+            if run_cup:
+                cup_bgr = (
+                    cv2.resize(bgr_frame, (640, max(1, int(h_img * 640.0 / w_img))), interpolation=cv2.INTER_AREA)
+                    if w_img > 640
+                    else bgr_frame
+                )
+                sync_cup_fut = self._bg_pool.submit(self.cup_detector.detect, cup_bgr)
+        else:
+            # Harvest completed async YOLO cup job (0 ms wait) and schedule next if idle
+            if self._bg_cup_fut is not None and self._bg_cup_fut.done():
+                try:
+                    detected_cups = self._bg_cup_fut.result()
+                except Exception:
+                    detected_cups = []
+                self._bg_cup_fut = None
+                if detected_cups:
+                    self._cup_streak += 1
+                    if self._cup_streak >= 2:
+                        self._last_cups = detected_cups
+                        self._last_cup_time = now
+                else:
+                    self._cup_streak = 0
+                    if (now - self._last_cup_time) > self.cup_persist_sec:
+                        self._last_cups = []
+            if run_cup and self._bg_cup_fut is None:
+                cup_bgr = (
+                    cv2.resize(bgr_frame, (640, max(1, int(h_img * 640.0 / w_img))), interpolation=cv2.INTER_AREA)
+                    if w_img > 640
+                    else bgr_frame.copy()
+                )
+                self._bg_cup_fut = self._bg_pool.submit(self.cup_detector.detect, cup_bgr)
 
         # 1. Face + 52 Blendshapes
         face_feat: FaceFeatures | None = None
@@ -1440,9 +1481,9 @@ class MemeDetector:
                 world_landmarks=world_lms,
             )
 
-        # 4. YOLO11n Cup detection with consecutive-check confirmation
-        if fut_cup is not None:
-            detected_cups = fut_cup.result()
+        # 4. YOLO11n Cup detection (synchronous in image/test mode; async harvested above in video mode)
+        if sync_cup_fut is not None:
+            detected_cups = sync_cup_fut.result()
             if detected_cups:
                 self._cup_streak += 1
                 if force_cup_check or self._cup_streak >= 2:
@@ -1460,22 +1501,31 @@ class MemeDetector:
         six_seven_score = self.motion_tracker.update(now, hands_feat, pose=pose_feat, face=face_feat)
         is_talking, jaw_std = self.speech_tracker.update(now, face_feat)
 
-        # 6. Option 1 (EmotiEffLib) + Option 2 (LibreFace FACS AU) on face crop (strided for 25-30 FPS CPU!)
-        run_fx = (
-            self.face_expressions_enabled
-            and face_feat is not None
-            and (
-                force_face_expr_check
-                or not self.video_mode
-                or self._last_face_expr is None
+        # 6. Option 1 (EmotiEffLib) + Option 2 (LibreFace FACS AU) on face crop
+        #    In real-time video mode, run asynchronously in background so it NEVER adds +22ms to frame latency!
+        if face_feat is None or not self.face_expressions_enabled:
+            self._last_face_expr = None
+        elif force_face_expr_check or not self.video_mode:
+            self._last_face_expr = self.face_expr_analyzer.analyze(bgr_frame, face_feat.landmarks)
+        else:
+            if self._bg_fx_fut is not None and self._bg_fx_fut.done():
+                try:
+                    self._last_face_expr = self._bg_fx_fut.result()
+                except Exception:
+                    pass
+                self._bg_fx_fut = None
+            want_fx = (
+                self._last_face_expr is None
                 or self.face_expr_every <= 1
                 or (self._frame_idx % self.face_expr_every == 1)
             )
-        )
-        if face_feat is None or not self.face_expressions_enabled:
-            self._last_face_expr = None
-        elif run_fx:
-            self._last_face_expr = self.face_expr_analyzer.analyze(bgr_frame, face_feat.landmarks)
+            if want_fx and self._bg_fx_fut is None:
+                # Pass compact 480px copy (face crop is 224x224 anyway) to minimize copy overhead
+                self._bg_fx_fut = self._bg_pool.submit(
+                    self.face_expr_analyzer.analyze,
+                    mp_bgr.copy(),
+                    face_feat.landmarks,
+                )
 
         return FrameSignals(
             face=face_feat,
@@ -1559,6 +1609,7 @@ class MemeDetector:
 
     def close(self):
         self._pool.shutdown(wait=True)
+        self._bg_pool.shutdown(wait=True)
         self.face_landmarker.close()
         self.gesture_recognizer.close()
         self.pose_landmarker.close()

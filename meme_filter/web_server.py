@@ -37,17 +37,22 @@ class WebStreamServer:
         self.catalog = catalog or []
 
         self._lock = threading.Lock()
+        self._frame_cond = threading.Condition(self._lock)
+        self._frame_seq: int = 0
         self._latest_cam_jpg: bytes | None = None
         self._latest_state_json: str = "{}"
         self._running = False
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
-    def update_cam_frame(self, bgr_frame: np.ndarray, quality: int = 85):
+    def update_cam_frame(self, bgr_frame: np.ndarray, quality: int = 82):
         ok, buf = cv2.imencode(".jpg", bgr_frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
         if ok:
-            with self._lock:
-                self._latest_cam_jpg = buf.tobytes()
+            raw = buf.tobytes()
+            with self._frame_cond:
+                self._latest_cam_jpg = raw
+                self._frame_seq += 1
+                self._frame_cond.notify_all()
 
     def update_state(self, state_dict: dict[str, Any]):
         payload = json.dumps(state_dict, ensure_ascii=False)
@@ -128,7 +133,7 @@ class WebStreamServer:
                         return
                     return
 
-                # Crisp HD raw webcam MJPEG stream
+                # Crisp HD raw webcam MJPEG stream (event-driven wake-up: zero sleep cap, full 30-60 FPS!)
                 if path in ("/cam.mjpg", "/stream.mjpg"):
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Age", "0")
@@ -136,18 +141,24 @@ class WebStreamServer:
                     self.send_header("Pragma", "no-cache")
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
                     self.end_headers()
+                    last_seq = -1
                     try:
                         while parent._running:
-                            with parent._lock:
+                            with parent._frame_cond:
+                                if parent._frame_seq == last_seq:
+                                    parent._frame_cond.wait(timeout=0.5)
+                                if not parent._running:
+                                    break
+                                if parent._frame_seq == last_seq or parent._latest_cam_jpg is None:
+                                    continue
                                 jpg = parent._latest_cam_jpg
-                            if jpg is not None:
-                                self.wfile.write(b"--FRAME\r\n")
-                                self.wfile.write(b"Content-Type: image/jpeg\r\n")
-                                self.wfile.write(f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii"))
-                                self.wfile.write(jpg)
-                                self.wfile.write(b"\r\n")
-                                self.wfile.flush()
-                            time.sleep(0.03)
+                                last_seq = parent._frame_seq
+                            self.wfile.write(b"--FRAME\r\n")
+                            self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                            self.wfile.write(f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii"))
+                            self.wfile.write(jpg)
+                            self.wfile.write(b"\r\n")
+                            self.wfile.flush()
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         return
                     return
@@ -169,12 +180,16 @@ class WebStreamServer:
                 self._send_bytes(out, "application/json; charset=utf-8")
 
         self._running = True
-        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        srv = ThreadingHTTPServer((self.host, self.port), Handler)
+        srv.daemon_threads = True
+        self._server = srv
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
     def stop(self):
         self._running = False
+        with self._frame_cond:
+            self._frame_cond.notify_all()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

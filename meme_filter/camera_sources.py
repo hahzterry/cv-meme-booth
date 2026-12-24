@@ -30,6 +30,8 @@ from meme_filter.qr_svg import qr_svg
 
 # Linux V4L2 ioctl constants
 _VIDIOC_QUERYCAP = 0x80685600
+_VIDIOC_S_CTRL = 0xC008561C
+_V4L2_CID_EXPOSURE_AUTO_PRIORITY = 0x009A0903
 _V4L2_CAP_VIDEO_CAPTURE = 0x00000001
 _V4L2_CAP_DEVICE_CAPS = 0x80000000
 
@@ -157,8 +159,37 @@ def list_local_cameras(active_index: int | None = None, max_probe: int = 6) -> l
     return devices
 
 
+def _linux_unlock_30fps(cam_index: int) -> None:
+    """Disable V4L2 `exposure_dynamic_framerate` (Auto-Exposure Priority) so laptop UVC webcams
+    don't throttle from 30 FPS down to 15 FPS in indoor room lighting.
+    """
+    dev_path = f"/dev/video{cam_index}"
+    try:
+        import fcntl
+
+        fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            ctrl = bytearray(struct.pack("<Ii", _V4L2_CID_EXPOSURE_AUTO_PRIORITY, 0))
+            fcntl.ioctl(fd, _VIDIOC_S_CTRL, ctrl, True)
+            return
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+    v4l2_ctl = shutil.which("v4l2-ctl")
+    if v4l2_ctl:
+        try:
+            subprocess.run(
+                [v4l2_ctl, "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
+                capture_output=True,
+                timeout=2,
+            )
+        except Exception:
+            pass
+
+
 def open_local_camera(cam_index: int, width: int, height: int) -> cv2.VideoCapture:
-    """Open a local webcam index with MJPG + target WxH @ 30 FPS."""
+    """Open a local webcam index with MJPG + target WxH @ 30 FPS (unlocking 30 FPS on Linux UVC)."""
     system = platform.system()
     preferred_backend = None
     if system == "Linux":
@@ -181,6 +212,8 @@ def open_local_camera(cam_index: int, width: int, height: int) -> cv2.VideoCaptu
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     cap.set(cv2.CAP_PROP_FPS, 30)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    if system == "Linux":
+        _linux_unlock_30fps(cam_index)
 
     actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
