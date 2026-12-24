@@ -232,13 +232,17 @@ def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndar
                 cv2.LINE_AA,
             )
 
-    # YOLO11n Cup boxes (solid green if held, dashed grey if resting on desk)
+    # YOLO11n Cup boxes (solid green if held, grey if resting on desk)
     for cup in sig.cups:
-        x1, y1, x2, y2 = int(cup.x1 * w), int(cup.y1 * h), int(cup.x2 * w), int(cup.y2 * h)
-        col = (61, 128, 21) if cup.is_held else (160, 160, 160)
-        cv2.rectangle(out, (x1, y1), (x2, y2), (20, 20, 20), 4 if cup.is_held else 2)
-        cv2.rectangle(out, (x1, y1), (x2, y2), col, 2 if cup.is_held else 1)
-        lbl = f"HELD CUP {cup.score:.0%}" if cup.is_held else f"desk cup {cup.score:.0%}"
+        x1 = max(0, min(w - 1, int(cup.x1 * w)))
+        y1 = max(0, min(h - 1, int(cup.y1 * h)))
+        x2 = max(0, min(w - 1, int(cup.x2 * w)))
+        y2 = max(0, min(h - 1, int(cup.y2 * h)))
+        held = bool(getattr(cup, "is_held", False) or (len(sig.cups) == 1 and sig.cup_is_held))
+        col = (61, 128, 21) if held else (160, 160, 160)
+        cv2.rectangle(out, (x1, y1), (x2, y2), (20, 20, 20), 4 if held else 2)
+        cv2.rectangle(out, (x1, y1), (x2, y2), col, 2 if held else 1)
+        lbl = f"HELD CUP {cup.score:.0%}" if held else f"desk cup {cup.score:.0%}"
         cv2.putText(out, lbl, (x1, max(22, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
 
     return out

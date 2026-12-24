@@ -555,7 +555,18 @@ def run_web_studio_and_gui_tests():
             assert got == expected, f"Real photo {fname}: expected {expected}, got {got} ({reason})"
             print(f"  [REAL MATCH] {fname:30s} -> {got} ({reason})")
 
-        # Render Desktop Zine 21-meme UI previews
+        # Render Desktop Zine 21-meme UI previews (including held-cup debug overlay regression test!)
+        from meme_filter.renderer import draw_debug_on_cam
+        im_cup = cv2.imread(str(BASE_DIR / "memes" / "hide_the_pain_harold.jpg"))
+        det.reset_temporal_state()
+        for step in range(4):
+            res_cup = det.process_frame(im_cup, now=2.0 + step * 0.08)
+        assert res_cup.signals.cups and any(c.is_held for c in res_cup.signals.cups), "Expected held YoloCupBox on Harold photo"
+        dbg_cup = draw_debug_on_cam(im_cup, res_cup)
+        assert dbg_cup.shape == im_cup.shape
+        ren_cup = renderer.render(im_cup, res_cup, mode="split", debug=True, calibrated=True)
+        assert ren_cup.shape[0] > 0
+
         im_hd = cv2.resize(cv2.imread(str(BASE_DIR / "memes" / "the_rock_eyebrow.png")), (1280, 720))
         det.reset_temporal_state()
         for step in range(6):
@@ -563,7 +574,7 @@ def run_web_studio_and_gui_tests():
         cv2.imwrite(str(scratch_ui / "desktop_rock_debug.jpg"), renderer.render(im_hd, res, mode="split", debug=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
         cv2.imwrite(str(scratch_ui / "desktop_guide_21.jpg"), renderer.render(im_hd, res, mode="split", show_guide=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
         det.close()
-        print(f"[PASS] Rendered Desktop Zine V3 (21-meme guide + AU debug) screenshots -> {scratch_ui}")
+        print(f"[PASS] Rendered Desktop Zine V3 (21-meme guide + held-cup & AU debug) screenshots -> {scratch_ui}")
 
 
 if __name__ == "__main__":

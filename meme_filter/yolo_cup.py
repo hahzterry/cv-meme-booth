@@ -25,6 +25,7 @@ class YoloCupBox:
     y2: float
     score: float
     label: str = "cup"
+    is_held: bool = False
 
     @property
     def cx(self) -> float:

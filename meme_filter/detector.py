@@ -444,11 +444,14 @@ def _pose_wrist_near_cup(pose: PoseFeatures | None, cup: CupBox, margin: float =
 
 
 def is_cup_held(cups: list[CupBox], hands: list[HandFeatures], pose: PoseFeatures | None) -> bool:
-    """Return True ONLY when a detected cup is actively held by a hand or wrist."""
+    """Return True ONLY when a detected cup is actively held by a hand or wrist, tagging each cup's `is_held`."""
+    any_held = False
     for cup in cups:
-        if any(_hand_near_cup(h, cup) for h in hands) or _pose_wrist_near_cup(pose, cup):
-            return True
-    return False
+        held = any(_hand_near_cup(h, cup) for h in hands) or _pose_wrist_near_cup(pose, cup)
+        cup.is_held = held
+        if held:
+            any_held = True
+    return any_held
 
 
 def classify_meme(
@@ -1362,7 +1365,7 @@ class MemeDetector:
         rgb = cv2.cvtColor(work_bgr, cv2.COLOR_BGR2RGB)
         mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
 
-        run_cup = force_cup_check or (self._frame_idx % self.cup_detect_every == 1)
+        run_cup = force_cup_check or (self.cup_detect_every <= 1) or (self._frame_idx % self.cup_detect_every == 1)
 
         if self.video_mode:
             ts_ms = max(self._last_ts_ms + 1, int(now * 1000.0))
@@ -1465,6 +1468,7 @@ class MemeDetector:
                 force_face_expr_check
                 or not self.video_mode
                 or self._last_face_expr is None
+                or self.face_expr_every <= 1
                 or (self._frame_idx % self.face_expr_every == 1)
             )
         )
