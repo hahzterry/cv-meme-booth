@@ -1,0 +1,1 @@
+{"name":"lumee-mobile-meme-booth","version":"1.0.0","private":true,"type":"module","engines":{"node":"22.x"},"scripts":{"build":"node tools/build.mjs","dev":"node tools/dev.mjs","start":"node tools/dev.mjs","event":"node tools/create-event.mjs","secret":"node -e \"console.log(require('node:crypto').randomBytes(48).toString('base64url'))\"","test":"node --test tests/*.test.mjs"}}

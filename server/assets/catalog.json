@@ -1,0 +1,323 @@
+[
+  {
+    "id": "absolute_cinema",
+    "name": "Absolute Cinema",
+    "category": "Two Hands",
+    "rank": "#26 Imgflip Top 100",
+    "pose_en": "Raise both hands near shoulder or head height, palms open and spread.",
+    "cv_signals": [
+      "hands_both_raised",
+      "open_palms"
+    ],
+    "guest_name": "Cinema Pose",
+    "file": "memes/absolute_cinema.jpg",
+    "width": 1025,
+    "height": 891,
+    "url": "https://i.imgflip.com/8d30zh.jpg"
+  },
+  {
+    "id": "shocked_black_guy",
+    "name": "Shocked Black Guy",
+    "category": "Hands + Head",
+    "rank": "Viral Reaction",
+    "pose_en": "Place both hands against the sides of your head; optionally open your mouth.",
+    "cv_signals": [
+      "hands_on_head"
+    ],
+    "guest_name": "Surprise Pose",
+    "file": "memes/shocked_black_guy.jpg",
+    "width": 1175,
+    "height": 1080,
+    "url": "https://i.imgflip.com/70zwl9.jpg"
+  },
+  {
+    "id": "thinking_monkey",
+    "name": "Thinking Monkey",
+    "category": "Hand + Face",
+    "rank": "Viral TikTok / CV Filter",
+    "pose_en": "Rest your index finger diagonally against the corner of your mouth or chin.",
+    "cv_signals": [
+      "index_finger_near_mouth"
+    ],
+    "guest_name": "Thinking Pose",
+    "file": "memes/thinking_monkey.jpg",
+    "width": 507,
+    "height": 503,
+    "url": "https://i.imgflip.com/9nbsq2.jpg"
+  },
+  {
+    "id": "shushing",
+    "name": "Shushing Face",
+    "category": "Hand + Face",
+    "rank": "Viral Gesture Meme",
+    "pose_en": "Hold your index finger vertically against the center of your lips.",
+    "cv_signals": [
+      "shush_finger_on_lips"
+    ],
+    "guest_name": "Quiet Gesture",
+    "file": "memes/shushing.png",
+    "width": 512,
+    "height": 512,
+    "url": "https://i.imgflip.com/8e78zr.png"
+  },
+  {
+    "id": "roll_safe",
+    "name": "Roll Safe (Think About It)",
+    "category": "Hand + Face",
+    "rank": "#45 Imgflip Top 100",
+    "pose_en": "Point your index finger at your temple.",
+    "cv_signals": [
+      "index_finger_at_temple"
+    ],
+    "guest_name": "Creative Thinker",
+    "file": "memes/roll_safe.jpg",
+    "width": 702,
+    "height": 395,
+    "url": "https://i.imgflip.com/1h7in3.jpg"
+  },
+  {
+    "id": "thumbs_up_cat",
+    "name": "Thumbs Up Cat",
+    "category": "One-Hand Gestures",
+    "rank": "Viral Cat Reaction",
+    "pose_en": "Give a thumbs-up.",
+    "cv_signals": [
+      "thumbs_up"
+    ],
+    "guest_name": "Thumbs Up",
+    "file": "memes/thumbs_up_cat.jpg",
+    "width": 736,
+    "height": 736,
+    "url": "https://i.imgflip.com/5mk8ll.jpg"
+  },
+  {
+    "id": "peace_out",
+    "name": "Peace Out (Vanishing Guy)",
+    "category": "One-Hand Gestures",
+    "rank": "Classic Gesture Meme",
+    "pose_en": "Hold up your index and middle fingers in a peace sign.",
+    "cv_signals": [
+      "peace_sign"
+    ],
+    "guest_name": "Peace Sign",
+    "file": "memes/peace_out.jpg",
+    "width": 225,
+    "height": 224,
+    "url": "https://i.imgflip.com/5k0n9q.jpg"
+  },
+  {
+    "id": "success_kid",
+    "name": "Success Kid",
+    "category": "One-Hand Gestures",
+    "rank": "Classic Gesture Meme",
+    "pose_en": "Raise a clenched fist in front of your chest.",
+    "cv_signals": [
+      "closed_fist_near_chest"
+    ],
+    "guest_name": "Victory Fist",
+    "file": "memes/success_kid.jpg",
+    "width": 500,
+    "height": 332,
+    "url": "https://imgflip.com/s/meme/Success-Kid-Original.jpg"
+  },
+  {
+    "id": "leo_pointing",
+    "name": "Leonardo DiCaprio Pointing",
+    "category": "One-Hand Gestures",
+    "rank": "Classic Pose Meme",
+    "pose_en": "Point one index finger forward or to the side, away from your face.",
+    "cv_signals": [
+      "pointing_forward"
+    ],
+    "guest_name": "Point Forward",
+    "file": "memes/leo_pointing.jpg",
+    "width": 1067,
+    "height": 1091,
+    "url": "https://i.imgflip.com/3vtsmc.jpg"
+  },
+  {
+    "id": "one_does_not_simply",
+    "name": "One Does Not Simply",
+    "category": "One-Hand Gestures",
+    "rank": "#22 Imgflip Top 100",
+    "pose_en": "Touch your thumb and index finger into an OK sign.",
+    "cv_signals": [
+      "pinch_ok_gesture"
+    ],
+    "guest_name": "OK Sign",
+    "file": "memes/one_does_not_simply.jpg",
+    "width": 568,
+    "height": 335,
+    "url": "https://i.imgflip.com/1bij.jpg"
+  },
+  {
+    "id": "trade_offer",
+    "name": "Trade Offer",
+    "category": "Two Hands",
+    "rank": "#19 Imgflip Top 100",
+    "pose_en": "Press your palms together in front of your chest.",
+    "cv_signals": [
+      "hands_clasped_together"
+    ],
+    "guest_name": "Hands Together",
+    "file": "memes/trade_offer.jpg",
+    "width": 607,
+    "height": 794,
+    "url": "https://i.imgflip.com/54hjww.jpg"
+  },
+  {
+    "id": "khaby_lame",
+    "name": "Khaby Lame",
+    "category": "Two Hands",
+    "rank": "Viral TikTok Pose",
+    "pose_en": "Open both palms below your chin, facing forward.",
+    "cv_signals": [
+      "both_palms_open_low"
+    ],
+    "guest_name": "Open Palms",
+    "file": "memes/khaby_lame.jpg",
+    "width": 1073,
+    "height": 1054,
+    "url": "https://i.imgflip.com/5ism8l.jpg"
+  },
+  {
+    "id": "six_seven_kid",
+    "name": "6-7 Kid",
+    "category": "Two-Hand Motion",
+    "rank": "Viral 2025-2026",
+    "pose_en": "Hold both palms up and alternate them up and down.",
+    "cv_signals": [
+      "two_open_palms_alternating"
+    ],
+    "guest_name": "Alternating Palms",
+    "file": "memes/six_seven_kid.png",
+    "width": 153,
+    "height": 168,
+    "url": "https://i.imgflip.com/a14rsp.png"
+  },
+  {
+    "id": "disappointed_fan",
+    "name": "Disappointed Cricket Fan",
+    "category": "Full Body",
+    "rank": "Classic Pose Meme",
+    "pose_en": "Place both hands on your hips, elbows out.",
+    "cv_signals": [
+      "hands_on_hips"
+    ],
+    "guest_name": "Hands on Hips",
+    "file": "memes/disappointed_fan.jpg",
+    "width": 861,
+    "height": 484,
+    "url": "https://i.imgflip.com/3mnrho.jpg"
+  },
+  {
+    "id": "hide_the_pain_harold",
+    "name": "Hide the Pain Harold",
+    "category": "Held Cup",
+    "rank": "#43 Imgflip Top 100",
+    "pose_en": "Hold a cup in front of the camera.",
+    "cv_signals": [
+      "holding_cup"
+    ],
+    "guest_name": "Cheers",
+    "file": "memes/hide_the_pain_harold.jpg",
+    "width": 480,
+    "height": 601,
+    "url": "https://i.imgflip.com/gk5el.jpg"
+  },
+  {
+    "id": "the_rock_eyebrow",
+    "name": "The Rock Eyebrow Raise",
+    "category": "Facial Expressions",
+    "rank": "Viral Reaction",
+    "pose_en": "Raise one eyebrow while keeping the other lowered or neutral.",
+    "cv_signals": [
+      "asymmetric_eyebrow_raise",
+      "libreface_au1_au2"
+    ],
+    "guest_name": "Eyebrow Raise",
+    "file": "memes/the_rock_eyebrow.png",
+    "width": 708,
+    "height": 720,
+    "url": "https://i.imgflip.com/5xpmus.png"
+  },
+  {
+    "id": "monkey_puppet",
+    "name": "Monkey Puppet (Side Eye)",
+    "category": "Facial Expressions",
+    "rank": "#18 Imgflip Top 100",
+    "pose_en": "Keep your head straight and look sharply left or right.",
+    "cv_signals": [
+      "extreme_side_eye_gaze"
+    ],
+    "guest_name": "Side Glance",
+    "file": "memes/monkey_puppet.jpg",
+    "width": 923,
+    "height": 768,
+    "url": "https://i.imgflip.com/2gnnjh.jpg"
+  },
+  {
+    "id": "surprised_pikachu",
+    "name": "Surprised Pikachu",
+    "category": "Facial Expressions",
+    "rank": "#31 Imgflip Top 100",
+    "pose_en": "Hold your mouth in an O shape, open your eyes wide and raise your eyebrows.",
+    "cv_signals": [
+      "emotion_surprise",
+      "libreface_au5_au26"
+    ],
+    "guest_name": "Surprised Face",
+    "file": "memes/surprised_pikachu.jpg",
+    "width": 1893,
+    "height": 1892,
+    "url": "https://i.imgflip.com/2kbn1e.jpg"
+  },
+  {
+    "id": "speed_trying_not_to_laugh",
+    "name": "IShowSpeed (Holding Back Laughter)",
+    "category": "Facial Expressions",
+    "rank": "Viral TikTok / Stream",
+    "pose_en": "Squeeze your eyes shut and press your lips together as if holding back laughter.",
+    "cv_signals": [
+      "eyes_squint_shut",
+      "libreface_au23_au24"
+    ],
+    "guest_name": "Hold Back a Laugh",
+    "file": "memes/speed_trying_not_to_laugh.jpg",
+    "width": 239,
+    "height": 211,
+    "url": "https://i.imgflip.com/a9zzjo.jpg"
+  },
+  {
+    "id": "megamind_no_bitches",
+    "name": "Megamind Peeking",
+    "category": "Facial Expressions",
+    "rank": "Viral Reaction",
+    "pose_en": "Lean close to the camera, tilt your head slightly down and look up with raised eyebrows.",
+    "cv_signals": [
+      "close_face_zoom",
+      "brow_raise_pitch_down"
+    ],
+    "guest_name": "Close-up Pose",
+    "file": "memes/megamind_no_bitches.jpg",
+    "width": 674,
+    "height": 734,
+    "url": "https://i.imgflip.com/65939r.jpg"
+  },
+  {
+    "id": "chill_guy",
+    "name": "Just a Chill Guy",
+    "category": "Facial Expressions",
+    "rank": "Viral 2024-2025",
+    "pose_en": "Close your lips and hold a relaxed, subtle smile.",
+    "cv_signals": [
+      "closed_lip_smirk",
+      "libreface_au12_calm"
+    ],
+    "guest_name": "Relaxed Smile",
+    "file": "memes/chill_guy.jpg",
+    "width": 715,
+    "height": 582,
+    "url": "https://i.imgflip.com/9axcnp.jpg"
+  }
+]

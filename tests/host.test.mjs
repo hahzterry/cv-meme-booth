@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {webcrypto,createHash} from "node:crypto";
+import {readFile} from "node:fs/promises";
+test("standalone organizer generates 3-hour private QR and correct server hash",async()=>{
+ const html=await readFile("tools/host-kit.html","utf8"),script=html.split("<script>")[1].split("</script>")[0];
+ const els=new Map();
+ const get=id=>{if(!els.has(id))els.set(id,{value:"",checked:false,hidden:true,textContent:"",innerHTML:"",scrollIntoView(){}});return els.get(id)};
+ const values={base:"https://booth.example.test",slug:"acme",name:"Acme Event",start:"2027-01-15T18:00:00-05:00",brand:"Lumee Booth",sponsor:"Acme",accent:"#eb5ea0"};
+ for(const [id,value] of Object.entries(values))get(id).value=value;
+ get("refs").checked=true;
+ const ctx=vm.createContext({document:{getElementById:get},crypto:webcrypto,TextEncoder,URL,btoa,Date,Uint8Array,Blob,console,setTimeout,navigator:{}});
+ vm.runInContext(script,ctx);get("secretBtn").onclick();assert(get("secret").value.length>=43);
+ await get("form").onsubmit({preventDefault(){}});
+ assert.equal(get("results").hidden,false,get("status").textContent);
+ const link=new URL(get("link").value),[entry]=JSON.parse(get("entry").value);
+ assert.equal(link.searchParams.get("e"),"acme");assert.equal(entry.codeHash,createHash("sha256").update(link.hash.slice(1)).digest("hex"));assert.equal(Date.parse(entry.endsAt)-Date.parse(entry.startsAt),10800000);
+ assert.equal(entry.references,true);assert(!get("entry").value.includes(link.hash.slice(1)));assert(get("qr").innerHTML.includes("<svg"));
+});

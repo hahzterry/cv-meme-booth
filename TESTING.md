@@ -1,42 +1,7 @@
-# Validation and launch checklist
+# Verification
 
-## Checks completed during this upgrade
+Completed: Node syntax and core build; all 21 images opened and dimensions verified; checked all app getElementById targets exist; private assets absent from public build; event configuration and salted session signature logic tested; wrong code, other event, forged cookie, malformed config, cross-origin POST, path traversal, pre-start/expiry, neutral reference mode, code/secret rotation, leave response and private asset requests tested. Actual loopback HTTP dev server exercised. QR matrices compared against the original supplied Python QR algorithm at multiple lengths. Generated kit's guest token hash checked against the environment entry, confirmed plaintext absent from generated environment value. Standalone organizer tested via mocked DOM and real Web Crypto. Tests execute via npm test.
 
-- All Python source parsed / compiled successfully.
-- Browser controller and phone JavaScript pass Node syntax checks; macOS/Linux shell launchers pass Bash syntax checks.
-- English localization audit: no accented Vietnamese or identified transliterated Vietnamese launch messages remain in the distributed text/source files. Original filenames and model/reference names are preserved where required for compatibility.
-- All 21 catalog entries verified against the bundled images and actual pixel dimensions. Required HTML element IDs checked against JavaScript references.
-- Real local HTTP server exercised with a synthetic frame and a substitute JPEG encoder (OpenCV was unavailable here). Verified 21 entries; valid local commands; rejection of cross-origin and incorrectly typed control requests; rejection of missing, placeholder and stale camera frames; valid JPEG capture.
-- Mock DOM-controller test passed for loading all entries, guest/reference views, search, facial-expression filtering, session state, countdown capture, preview, card-export handler and close.
-- The browser executable available in this environment could not launch; visual layout, Safari compatibility, actual webcam and phone streaming, physical printing, detector accuracy and model download availability have not been tested on real devices.
+Unverified: deployment on your own Vercel account; Vercel CDN/file tracing and HTTPS security headers live; real QR scanning; browser layout rendering (browser binary unavailable in build environment); camera permissions and orientation on real iOS/Android; runtime media model fetch, pose accuracy and device performance; downloaded image appearance in a real browser; WooCommerce live product import/checkout. No payment was processed.
 
-## Verify on your Mac
-
-```sh
-python3 run.py --setup-only
-python3 run.py
-```
-
-1. Check live video and pose detection with real lighting and at the intended event camera distance.
-2. Test search, preview, neutral calibration and each pose category.
-3. Take a photo without a match and another with an active match. Download JPG and card PNG; verify the latter is 750 × 1050 pixels and inspect cropping.
-4. Shrink the browser to a narrow phone-size window. Check the camera selector, layout, buttons, filters and dialog.
-5. Use a phone QR on a trusted local network. Start, flip and stop the camera; confirm that photos cannot be captured while disconnected.
-6. Verify print margins and color on the actual hardware before accepting paid bookings.
-7. Review applicable image/model licenses, consent and retention practices.
-
-Optional local tests (after setup):
-
-```sh
-.venv/bin/python tests/test_studio_api.py
-.venv/bin/python tests/test_detector.py
-node tests/test_web_controller.cjs
-```
-
-The Node test uses mocked browser elements; it does not require Node at runtime. On an environment with Pillow/NumPy but without OpenCV, `python3 tests/test_studio_api.py --mock-encoder` exercises only the HTTP and JPEG pipeline with a substitute encoder.
-
-## Catalog-first revision
-
-- Validated all 21 static catalog entries and image bytes, including copies in the portable web folder.
-- Node mock test verifies that all 21 appear immediately, preview works before connection, camera controls are disabled offline, guest/reference mode switches and filtering work, and disconnect preserves the catalog.
-- Re-ran the synthetic-frame Python HTTP API test successfully. The original detector hardware and real-browser verification limits above remain.
+Before production: create two short test bookings, verify wrong/expired/cross-event codes fail, scan QR camera on iPhone and Android, grant/deny camera, flip and stop, try a range of poses and manual fallback, take and download all three formats, confirm event cutoff and reference permissions, check browser console/network, test Vercel deployment protection and old URLs, perform a staff rehearsal on the intended event Wi-Fi. Test order flow as a WooCommerce draft. Do not promise guaranteed recognition accuracy or unlimited event capacity without load/device testing.

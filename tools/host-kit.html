@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lumee Booth | Private Event QR Generator</title>
+<style>
+:root{font:16px/1.5 system-ui;color:#171219;background:#f8f1f4}*{box-sizing:border-box}body{margin:0}main{max-width:960px;margin:auto;padding:25px}h1,h2{letter-spacing:-.05em;line-height:1.05}h1{font-size:clamp(2.3rem,6vw,4rem);margin:8px 0 14px}h1 em{color:#ad326e;font-style:normal}p{color:#665762}section{padding:20px;background:#fff;border:1px solid #e7d9e1;border-radius:20px;margin:18px 0}label{display:block;font-size:14px;font-weight:750;margin:13px 0 5px}input:not([type=checkbox]),textarea{display:block;width:100%;padding:12px;border:1px solid #d9c9d4;border-radius:9px;font:inherit;color:#18131b;background:#fff}textarea{min-height:95px;resize:vertical;font:13px/1.4 ui-monospace,monospace}button{cursor:pointer;min-height:45px;background:#eb5ea0;border:1px solid #eb5ea0;color:#171219;font:750 14px system-ui;padding:10px 14px;border-radius:10px;margin:5px 4px 0 0}button.secondary{background:#fff;border:1px solid #d8cad1}button:focus-visible,input:focus-visible{outline:3px solid #9d2e62;outline-offset:3px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.result{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:20px}.qr{border:1px solid #eee;padding:8px;background:#fff;border-radius:12px}.qr svg{width:100%;height:auto}.note{font-size:13px}.check{display:flex;align-items:flex-start;gap:8px}input[type=checkbox]{width:20px;height:20px;accent-color:#a52b66}#status{color:#9b2158;font-weight:800}[hidden]{display:none!important}@media(max-width:640px){main{padding:12px}.cols,.result{grid-template-columns:1fr}}
+</style><main><p><strong>Lumee Booth • Organizer tool</strong></p><h1>One event.<br><em>One private QR.</em></h1><p>Generate the guest invitation and the server-only Vercel environment entry. This file works locally; it does not create or change a Vercel deployment.</p>
+<section><h2>1. First-time server setup</h2><p>Generate this secret once for the whole Vercel project. Keep it private and use the same value for subsequent events; changing it invalidates signed sessions on new deployments.</p><button id="secretBtn">Generate signing secret</button><label for="secret">MEME_SESSION_SECRET</label><textarea id="secret" readonly placeholder="Generate once and paste directly into Vercel"></textarea><button class="secondary" id="copySecret">Copy secret</button></section>
+<section><h2>2. Event invitation</h2><form id="form"><label for="base">Vercel production URL (or custom domain)</label><input id="base" type="url" required placeholder="https://meme.your-domain.com"><div class="cols"><div><label for="slug">Event ID (unique, lowercase)</label><input id="slug" required pattern="[a-z0-9][a-z0-9-]{0,47}" placeholder="company-party"></div><div><label for="name">Event name</label><input id="name" required maxlength="80" placeholder="Company Holiday Party"></div></div><label for="start">Start: ISO date with explicit time zone</label><input id="start" required placeholder="2027-01-15T18:00:00-05:00"><p class="note">Closes exactly 3 hours later. For Atlanta, use the correct Eastern offset for your event date (EST -05:00; EDT -04:00).</p><div class="cols"><div><label for="brand">Booth brand</label><input id="brand" value="Lumee Booth" maxlength="60" required></div><div><label for="sponsor">Client/sponsor (optional)</label><input id="sponsor" maxlength="60"></div></div><label for="accent">Event accent color</label><input type="color" id="accent" value="#eb5ea0"><label class="check"><input type="checkbox" id="refs"><span>I have permission to use the original meme reference images at this event. Enable all 21 original visuals.</span></label><button type="submit">Generate new private invitation</button></form><p id="status" role="status"></p></section>
+<section id="results" hidden><h2>3. Publish access &amp; share QR</h2><div class="result"><div><div id="qr" class="qr"></div><button id="saveQR">Download QR (SVG)</button><button id="saveSign" class="secondary">Download printable sign</button><button id="saveInvite" class="secondary">Download private invitation</button><p id="window" class="note"></p></div><div><label for="link">Guest invitation link — confidential</label><textarea id="link" readonly></textarea><button id="copyLink" class="secondary">Copy link</button><label for="entry">MEME_EVENTS_JSON — for a single event</label><textarea id="entry" readonly></textarea><button id="copyEntry" class="secondary">Copy environment value</button><button id="saveEntry" class="secondary">Download event entry JSON</button><p class="note">If other events are already configured, append this event object inside the existing JSON array instead of replacing the array. Save in Vercel Production environment and redeploy. Test the link during the event window. Never add the raw invitation code or server signing secret to Git.</p></div></div></section>
+<p class="note">The QR is a bearer invitation. Anyone with the link can use it during the event window, so only share it with approved guests. Older Vercel deployments retain their old environment settings; restrict access to old deployments. This tool doesn't store or send your event data.</p></main>
+<script>
+// Adapted from the provided project's meme_filter/qr_svg.py (MIT, Minh Tran).
+// QR byte mode, ECC L, versions 1..6, mask 0; deliberately limited to 134 UTF-8 bytes.
+// The invite URL contains a fragment token, not a query-string secret.
+const specs=[[1,19,7,1,[]],[2,34,10,1,[6,18]],[3,55,15,1,[6,22]],[4,80,20,1,[6,26]],[5,108,26,1,[6,30]],[6,136,18,2,[6,34]]];
+const arr=n=>Array(n).fill(0);
+function mul(x,y){let r=0;while(y){if(y&1)r^=x;x<<=1;if(x&256)x^=0x11d;y>>=1}return r}
+function ecc(data,degree){
+ let poly=[1],root=1;for(let i=0;i<degree;i++){const next=arr(poly.length+1);poly.forEach((c,j)=>{next[j]^=c;next[j+1]^=mul(c,root)});poly=next;root=mul(root,2)}
+ const rem=arr(degree);for(const b of data){const f=b^rem.shift();rem.push(0);if(f)for(let i=0;i<degree;i++)rem[i]^=mul(poly[i+1],f)}return rem
+}
+function matrix(text){
+ const payload=new TextEncoder().encode(text),spec=specs.find(s=>payload.length+2<=s[1]);if(!spec)throw Error("QR URL too long (max 134 bytes). Use a shorter hostname or event ID.");
+ const [v,dataN,ecN,blocks,align]=spec,n=17+4*v,bits=[0,1,0,0];
+ const push=b=>{for(let i=7;i>=0;i--)bits.push((b>>i)&1)};
+ push(payload.length);for(const b of payload)push(b);bits.push(...arr(Math.min(4,dataN*8-bits.length)));while(bits.length%8)bits.push(0);
+ const data=[];for(let i=0;i<bits.length;i+=8)data.push(bits.slice(i,i+8).reduce((a,b)=>(a<<1)|b,0));
+ let pad=0;while(data.length<dataN)data.push(pad++%2===0?0xec:0x11);
+ const blockSize=dataN/blocks,ds=Array.from({length:blocks},(_,i)=>data.slice(i*blockSize,(i+1)*blockSize)),es=ds.map(b=>ecc(b,ecN)),stream=[];
+ for(let i=0;i<blockSize;i++)for(const b of ds)stream.push(b[i]);for(let i=0;i<ecN;i++)for(const b of es)stream.push(b[i]);
+ const m=Array.from({length:n},()=>Array(n).fill(false)),f=Array.from({length:n},()=>Array(n).fill(false));
+ const set=(r,c,value)=>{if(r>=0&&r<n&&c>=0&&c<n){m[r][c]=!!value;f[r][c]=true}};
+ function finder(r0,c0){for(let dr=-1;dr<8;dr++)for(let dc=-1;dc<8;dc++){const inOuter=dr>=0&&dr<=6&&dc>=0&&dc<=6;const border=dr===0||dr===6||dc===0||dc===6;const core=dr>=2&&dr<=4&&dc>=2&&dc<=4;set(r0+dr,c0+dc,inOuter&&(border||core))}}
+ finder(0,0);finder(0,n-7);finder(n-7,0);
+ for(let i=8;i<n-8;i++){set(6,i,i%2===0);set(i,6,i%2===0)}
+ for(const r of align)for(const c of align){if(f[r][c])continue;for(let dr=-2;dr<=2;dr++)for(let dc=-2;dc<=2;dc++)set(r+dr,c+dc,Math.max(Math.abs(dr),Math.abs(dc))!==1)}
+ for(let i=0;i<9;i++)if(i!==6){f[8][i]=true;f[i][8]=true}
+ for(let i=0;i<8;i++){f[8][n-1-i]=true;f[n-1-i][8]=true}set(n-8,8,true);
+ let bit=0,up=true;
+ for(let col=n-1;col>=1;col-=2){if(col===6)col--;for(let rr=0;rr<n;rr++){const r=up?n-1-rr:rr;for(let dc=0;dc<2;dc++){const c=col-dc;if(!f[r][c]){m[r][c]=bit<stream.length*8?!!((stream[bit>>3]>>(7-(bit%8)))&1):false;bit++}}}up=!up}
+ for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(!f[r][c]&&(r+c)%2===0)m[r][c]=!m[r][c];
+ const format=0b111011111000100; // ECC L, mask 0.
+ const at=i=>!!((format>>i)&1);
+ for(let i=0;i<6;i++)m[8][i]=at(14-i);m[8][7]=at(8);m[8][8]=at(7);m[7][8]=at(6);
+ for(let i=0;i<6;i++)m[5-i][8]=at(5-i);for(let i=0;i<8;i++)m[8][n-1-i]=at(i);for(let i=0;i<7;i++)m[n-7+i][8]=at(14-i);
+ return m
+}
+function svg(text){const m=matrix(text),n=m.length+8;let path="";m.forEach((row,y)=>row.forEach((v,x)=>{if(v)path+="M"+(x+4)+" "+(y+4)+"h1v1h-1z"}));return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+n+' '+n+'" width="720" height="720" role="img" aria-label="Event QR code" shape-rendering="crispEdges"><rect width="'+n+'" height="'+n+'" fill="#fff"/><path d="'+path+'" fill="#171219"/></svg>'}
+
+
+const $=id=>document.getElementById(id);let result=null;
+function random(n){const bytes=crypto.getRandomValues(new Uint8Array(n));return btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"")}
+async function sha(value){if(!crypto.subtle)throw Error("Web Crypto is unavailable. Open in a modern browser or use npm run event.");const data=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return Array.from(new Uint8Array(data),x=>x.toString(16).padStart(2,"0")).join("")}
+async function copy(id){const el=$(id);try{await navigator.clipboard.writeText(el.value);$("status").textContent="Copied."}catch{el.focus();el.select();$("status").textContent="Press Command/Ctrl+C to copy the selected value."}}
+function down(data,type,name){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+$("secretBtn").onclick=()=>{$("secret").value=random(48)};$("copySecret").onclick=()=>copy("secret");$("copyLink").onclick=()=>copy("link");$("copyEntry").onclick=()=>copy("entry");
+$("form").onsubmit=async e=>{
+ e.preventDefault();$("status").textContent="";$("results").hidden=true;result=null;
+ try{
+ const base=new URL($("base").value);if(base.protocol!=="https:"||base.username||base.password||base.pathname!=="/"||base.search||base.hash)throw Error("Enter the HTTPS booth origin only, without a path or query.");
+ const slug=$("slug").value.trim();if(!/^[a-z0-9][a-z0-9-]{0,47}$/.test(slug))throw Error("Invalid event ID.");
+ const start=$("start").value.trim();if(!/T.*(?:Z|[+-]\d\d:\d\d)$/.test(start)||!Number.isFinite(Date.parse(start)))throw Error("Use ISO time with an explicit timezone offset.");
+ const code=random(18),startsAt=new Date(start).toISOString(),endsAt=new Date(Date.parse(start)+10800000).toISOString();
+ const entry={slug,name:$("name").value.trim(),brand:$("brand").value.trim(),sponsor:$("sponsor").value.trim(),accent:$("accent").value,startsAt,endsAt,codeHash:await sha(code),references:$("refs").checked};
+ if(!entry.name||!entry.brand)throw Error("Enter an event name and booth brand.");
+ base.searchParams.set("e",slug);base.hash=code;const link=base.href,qr=svg(link);result={entry,link,qr,code};$("qr").innerHTML=qr;
+ $("link").value=link;$("entry").value=JSON.stringify([entry]);$("window").textContent="Opens "+startsAt+" · Ends "+endsAt+" (UTC).";$("results").hidden=false;$("results").scrollIntoView({behavior:"smooth"});
+ }catch(e){$("status").textContent=e.message||"Could not generate invite."}
+};
+$("saveQR").onclick=()=>{if(result)down(result.qr,"image/svg+xml",result.entry.slug+"-qr.svg")};
+$("saveEntry").onclick=()=>{if(result)down(JSON.stringify(result.entry,null,2),"application/json",result.entry.slug+"-event-entry.json")};
+$("saveInvite").onclick=()=>{if(result)down([result.entry.name,result.link,"Event ID: "+result.entry.slug,"Access code: "+result.code,"Opens "+result.entry.startsAt,"Closes "+result.entry.endsAt,"PRIVATE — share only with event guests."].join("\n"),"text/plain",result.entry.slug+"-private-invite.txt")};
+$("saveSign").onclick=()=>{if(!result)return;const {entry,link,qr}=result;down('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(entry.name)+'</title><style>body{font:18px system-ui;text-align:center;padding:25px}main{max-width:650px;margin:auto;border:5px solid '+esc(entry.accent)+';border-radius:26px;padding:24px}h1{font-size:clamp(32px,6vw,52px);letter-spacing:-.05em;line-height:1.04}svg{width:min(80%,420px);height:auto}</style><main><p>'+esc(entry.brand)+'</p><h1>'+esc(entry.name)+'<br>Become the meme.</h1><p>Scan to join your private 21-pose photo booth.</p>'+qr+'<p><a href="'+esc(link)+'">Open the booth</a></p><p>Private event ID: '+esc(entry.slug)+'</p><small>Opens '+esc(entry.startsAt)+' · Closes '+esc(entry.endsAt)+' (UTC)</small></main></html>',"text/html",entry.slug+"-printable-sign.html")};
+</script></html>

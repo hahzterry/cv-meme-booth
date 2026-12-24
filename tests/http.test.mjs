@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {once} from "node:events";
+import {hashCode} from "../server/access.mjs";
+import {createServer} from "node:net";
+test("real local HTTP server: static shell, QR exchange, protected images, logout",async(t)=>{
+ const probe=createServer();probe.listen(0,"127.0.0.1");await once(probe,"listening");const port=probe.address().port;await new Promise(r=>probe.close(r));
+ const code="M".repeat(24),event={slug:"http-test",name:"HTTP test event",codeHash:hashCode(code),startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+3600000).toISOString(),references:true};
+ const child=spawn(process.execPath,["tools/dev.mjs"],{env:{...process.env,PORT:String(port),MEME_SESSION_SECRET:"h".repeat(64),MEME_EVENTS_JSON:JSON.stringify([event])},stdio:["ignore","pipe","pipe"]});
+ t.after(()=>child.kill());
+ await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("Server did not start")),6000);child.stdout.on("data",d=>{if(String(d).includes("Meme Booth:")){clearTimeout(timer);resolve()}});child.on("exit",code=>{clearTimeout(timer);reject(Error("Server exited: "+code))});child.on("error",reject)});
+ const base="http://127.0.0.1:"+port,path=action=>base+"/api/booth?action="+action+"&event=http-test";
+ const page=await fetch(base);assert.equal(page.status,200);assert((await page.text()).includes("PRIVATE EVENT EXPERIENCE"));
+ assert.equal((await fetch(base+"/server/assets/catalog.json")).status,404);
+ assert.equal((await fetch(path("catalog"))).status,401);
+ const join=await fetch(path("join"),{method:"POST",headers:{origin:base,"Content-Type":"application/json"},body:JSON.stringify({code})});assert.equal(join.status,200);
+ const cookie=join.headers.get("set-cookie").split(";")[0];
+ const cat=await fetch(path("catalog"),{headers:{cookie}});assert.equal(cat.status,200);const {poses}=await cat.json();assert.equal(poses.length,21);
+ const img=await fetch(base+poses[0].image,{headers:{cookie}});assert.equal(img.status,200);assert(img.headers.get("content-type").includes("image/"));
+ const end=await fetch(path("leave"),{method:"POST",headers:{cookie,origin:base,"Content-Type":"application/json"},body:"{}"});assert.equal(end.status,200);
+ assert(end.headers.get("set-cookie").includes("Max-Age=0"));
+});
