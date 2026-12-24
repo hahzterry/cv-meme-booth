@@ -494,6 +494,7 @@
     if (dbgOn) {
       dbgHands.textContent = `Tay: ${state.hands}`;
       dbgGesture.textContent = `Cử chỉ: ${state.ml_gestures || "—"}`;
+      dbgGesture.classList.toggle("chip-active", Boolean(state.gesture_active));
       if (dbgEmotion) dbgEmotion.textContent = `Cảm xúc: ${state.top_emotion || "—"}${state.is_talking ? " (nói)" : ""}`;
       if (dbgAU) dbgAU.textContent = `AU: ${state.active_aus || "—"}`;
       dbgCup.textContent = `Ly: ${state.cups}${state.cup_held ? " (đang cầm)" : ""}`;

@@ -38,7 +38,7 @@ from meme_filter.camera_sources import (
     open_local_camera,
     open_url_camera,
 )
-from meme_filter.detector import DetectionResult, FrameSignals, MemeDetector
+from meme_filter.detector import DetectionResult, FrameSignals, MemeDetector, summarize_debug_gestures
 from meme_filter.personal_model import NEUTRAL_CLASS
 from meme_filter.renderer import MemeRenderer, draw_debug_on_cam
 from meme_filter.web_server import WebStreamServer
@@ -766,7 +766,7 @@ def main() -> int:
                 web_server.update_cam_frame(cam_out)
 
                 sig = result.signals
-                ml_str = ", ".join(f"{h.ml_gesture} {h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "none"
+                gest_str, gest_active = summarize_debug_gestures(result)
                 fx = sig.face_expr
                 emo_str = f"{fx.top_emotion} {fx.top_emotion_score:.0%}" if (fx is not None and fx.has_emotion) else "—"
                 au_tags = fx.active_au_tags()[:5] if (fx is not None and fx.has_au) else []
@@ -790,7 +790,8 @@ def main() -> int:
                         "phone_connected": phone_server.is_connected(),
                         "phone_fps": round(phone_server.phone_fps(), 1),
                         "hands": len(sig.hands),
-                        "ml_gestures": ml_str,
+                        "ml_gestures": gest_str,
+                        "gesture_active": gest_active,
                         "cups": len(sig.cups),
                         "cup_held": sig.cup_is_held,
                         "face_expressions": detector.face_expressions_enabled,

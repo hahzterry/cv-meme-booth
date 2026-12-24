@@ -721,6 +721,10 @@ button:focus-visible {
   box-shadow: 2px 2px 0 var(--ink);
 }
 
+.booth-telemetry span.chip-active {
+  background: var(--lemon);
+}
+
 /* Calibration / 2s Recording Overlay */
 .job-sheet {
   position: absolute;

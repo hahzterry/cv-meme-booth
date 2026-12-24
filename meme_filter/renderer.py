@@ -11,7 +11,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from meme_filter.detector import DetectionResult, FaceFeatures
+from meme_filter.detector import (
+    DetectionResult,
+    FaceFeatures,
+    describe_hand_gesture,
+    summarize_debug_gesture_ascii,
+    summarize_debug_gestures,
+)
 
 HAND_CONNECTIONS = [
     (0, 1), (1, 2), (2, 3), (3, 4),
@@ -220,17 +226,10 @@ def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndar
         for p in pts:
             cv2.circle(out, p, 3, (247, 253, 255), -1, cv2.LINE_AA)
         cv2.circle(out, pts[8], 6, (21, 204, 250), 2, cv2.LINE_AA)
-        if hand.ml_gesture and hand.ml_gesture != "None":
-            cv2.putText(
-                out,
-                f"{hand.ml_gesture} {hand.ml_gesture_score:.0%}",
-                (pts[0][0] - 18, max(24, pts[0][1] + 24)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
-                (21, 204, 250),
-                2,
-                cv2.LINE_AA,
-            )
+        hand_lbl = describe_hand_gesture(hand)
+        lbl_pos = (max(8, min(w - 180, pts[0][0] - 24)), max(28, min(h - 14, pts[0][1] + 24)))
+        cv2.putText(out, hand_lbl, lbl_pos, cv2.FONT_HERSHEY_SIMPLEX, 0.54, (20, 20, 20), 4, cv2.LINE_AA)
+        cv2.putText(out, hand_lbl, lbl_pos, cv2.FONT_HERSHEY_SIMPLEX, 0.54, (21, 204, 250), 2, cv2.LINE_AA)
 
     # YOLO11n Cup boxes (solid green if held, grey if resting on desk)
     for cup in sig.cups:
@@ -244,6 +243,18 @@ def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndar
         cv2.rectangle(out, (x1, y1), (x2, y2), col, 2 if held else 1)
         lbl = f"HELD CUP {cup.score:.0%}" if held else f"desk cup {cup.score:.0%}"
         cv2.putText(out, lbl, (x1, max(22, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
+
+    # Active meme gesture pill at bottom-left (covers all 21 memes: pose, 2-hand, 6-7, cup & 6 faces)
+    g_banner = summarize_debug_gesture_ascii(result)
+    if g_banner:
+        txt = f"GESTURE: {g_banner}"
+        (tw, th), baseline = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
+        bx1, by2 = 14, h - 14
+        bx2, by1 = min(w - 14, bx1 + tw + 18), max(14, by2 - th - 14)
+        cv2.rectangle(out, (bx1 + 3, by1 + 3), (bx2 + 3, by2 + 3), (20, 20, 20), -1)
+        cv2.rectangle(out, (bx1, by1), (bx2, by2), (21, 204, 250), -1)
+        cv2.rectangle(out, (bx1, by1), (bx2, by2), (20, 20, 20), 2)
+        cv2.putText(out, txt, (bx1 + 9, by2 - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (20, 20, 20), 2, cv2.LINE_AA)
 
     return out
 
@@ -384,14 +395,14 @@ class MemeRenderer:
         det_mode: str,
     ):
         sig = result.signals
-        ml_g = ", ".join(f"{h.ml_gesture}:{h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "—"
+        gest_txt, gest_active = summarize_debug_gestures(result)
         fx = getattr(sig, "face_expr", None)
         emo_txt = f"{fx.top_emotion}:{fx.top_emotion_score:.0%}" if (fx and fx.has_emotion) else "—"
         au_list = fx.active_au_tags()[:4] if (fx and fx.has_au) else []
         au_txt = ",".join(au_list) if au_list else "—"
         row1 = [
             f"Tay: {len(sig.hands)}",
-            f"Cử chỉ: {ml_g}",
+            f"Cử chỉ: {gest_txt}",
             f"Ly: {len(sig.cups)}" + (" (cầm)" if sig.cup_is_held else ""),
             f"Thô: {result.raw_meme_id or '—'} ({result.confidence:.0%})",
         ]
@@ -402,8 +413,9 @@ class MemeRenderer:
         ]
         cx = x
         for txt in row1:
+            bg_c = COL_LEMON if (txt.startswith("Cử chỉ:") and gest_active) else COL_SHEET
             cx = self._draw_stamp(
-                d, cx, y, txt, fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=11, bold=True, mono=True, pad_x=7, pad_y=3
+                d, cx, y, txt, fg_rgb=COL_INK, bg_rgb=bg_c, shadow_offset=2, size=11, bold=True, mono=True, pad_x=7, pad_y=3
             ) + 8
         cx = x
         for txt in row2:
