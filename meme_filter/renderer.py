@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import time
 from pathlib import Path
@@ -243,12 +244,71 @@ def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndar
     return out
 
 
+def load_active_catalog(base_dir: Path) -> list[dict]:
+    """Load only the meme entries active on the current branch, resolving cached files in memes/."""
+    memes_dir = base_dir / "memes"
+    fetch_path = base_dir / "fetch_memes.py"
+
+    existing_by_id: dict[str, dict] = {}
+    cat_path = base_dir / "memes_catalog.json"
+    if cat_path.exists():
+        try:
+            for entry in json.loads(cat_path.read_text(encoding="utf-8")):
+                if isinstance(entry, dict) and "id" in entry:
+                    existing_by_id[entry["id"]] = entry
+        except Exception:
+            pass
+
+    if fetch_path.exists():
+        try:
+            tree = ast.parse(fetch_path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id == "MEME_SOURCES":
+                            sources = ast.literal_eval(node.value)
+                            catalog: list[dict] = []
+                            for item in sources:
+                                mid = item["id"]
+                                cached_file = None
+                                for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                                    p = memes_dir / f"{mid}{ext}"
+                                    if p.exists():
+                                        cached_file = f"memes/{p.name}"
+                                        break
+                                if cached_file is None and mid in existing_by_id:
+                                    cached_file = existing_by_id[mid].get("file")
+                                if cached_file is None:
+                                    continue
+                                prev = existing_by_id.get(mid, {})
+                                catalog.append(
+                                    {
+                                        "id": mid,
+                                        "name": item["name"],
+                                        "category": item["category"],
+                                        "rank": item.get("rank", prev.get("rank", "")),
+                                        "pose_vi": item["pose_vi"],
+                                        "cv_signals": item.get("cv_signals", []),
+                                        "url": (item.get("urls") or [prev.get("url", "")])[0],
+                                        "file": cached_file,
+                                        "width": prev.get("width", 0),
+                                        "height": prev.get("height", 0),
+                                    }
+                                )
+                            if catalog:
+                                return catalog
+        except Exception:
+            pass
+
+    return list(existing_by_id.values())
+
+
 class MemeRenderer:
-    """Renders Direction B Indie Zine / Instant Photo Booth UI (split / overlay / takeover + 15-pose guide)."""
+    """Renders Direction B Indie Zine / Instant Photo Booth UI (split / overlay / takeover + visual guide)."""
 
     def __init__(self, base_dir: Path | str | None = None):
         self.base_dir = Path(base_dir) if base_dir is not None else Path(__file__).resolve().parent.parent
-        self.catalog = json.loads((self.base_dir / "memes_catalog.json").read_text(encoding="utf-8"))
+        self.catalog = load_active_catalog(self.base_dir)
         self.by_id = {m["id"]: m for m in self.catalog}
         self.images: dict[str, np.ndarray] = {}
         self._load_images()

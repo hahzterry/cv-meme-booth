@@ -248,12 +248,7 @@ def build_contact_sheet(
 
 
 def main():
-    active_ids = {item["id"] for item in MEME_SOURCES}
-    # Clean unused meme images from previous sets
-    for p in list(MEMES_DIR.glob("*")):
-        if p.stem not in active_ids:
-            p.unlink()
-
+    # Keep cached images in memes/ across branches so switching branches never requires re-downloading
     session = requests.Session()
     catalog = []
 

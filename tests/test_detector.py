@@ -120,7 +120,7 @@ def make_pose(overrides: dict[int, tuple[float, float, float]]) -> PoseFeatures:
 
 
 def run_unit_tests():
-    catalog = json.loads((BASE_DIR / "memes_catalog.json").read_text(encoding="utf-8"))
+    catalog = MemeRenderer(base_dir=BASE_DIR).catalog
     expected_ids = {m["id"] for m in catalog}
     assert len(expected_ids) == 15, f"Expected 15 pose/gesture/cup memes, got {len(expected_ids)}"
 

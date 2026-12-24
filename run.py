@@ -12,6 +12,7 @@ Works on Windows, Linux, and macOS using any installed Python 3.8+ (stdlib only)
 
 from __future__ import annotations
 
+import ast
 import platform
 import shutil
 import subprocess
@@ -192,20 +193,40 @@ def ensure_environment() -> Path:
     )
 
 
+def _expected_meme_ids() -> list[str]:
+    """Read active meme IDs from fetch_memes.py using stdlib ast (no third-party imports needed)."""
+    fetch_path = BASE_DIR / "fetch_memes.py"
+    if not fetch_path.exists():
+        return []
+    try:
+        tree = ast.parse(fetch_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "MEME_SOURCES":
+                        sources = ast.literal_eval(node.value)
+                        return [item["id"] for item in sources if isinstance(item, dict) and "id" in item]
+    except Exception:
+        pass
+    return []
+
+
 def ensure_assets(py: Path):
     missing_models = [m for m in REQUIRED_MODELS if not (MODELS_DIR / m).exists()]
     if missing_models:
         print(f"[setup] Thiếu {len(missing_models)} model AI -> đang tải tự động...")
         run_cmd([str(py), str(BASE_DIR / "download_models.py")])
     else:
-        print("[ok] Đủ 4 model AI (MediaPipe + YOLO11n) trong models/")
+        print(f"[ok] Đủ {len(REQUIRED_MODELS)} model AI trong models/")
 
-    need_memes = not CATALOG_FILE.exists() or not MEMES_DIR.exists() or len(list(MEMES_DIR.glob("*"))) < 15
-    if need_memes:
-        print("[setup] Đang tải bộ 15 ảnh meme mẫu...")
+    expected_ids = _expected_meme_ids()
+    existing_stems = {p.stem for p in MEMES_DIR.glob("*")} if MEMES_DIR.exists() else set()
+    missing_memes = [mid for mid in expected_ids if mid not in existing_stems]
+    if missing_memes or (not expected_ids and not CATALOG_FILE.exists()):
+        print(f"[setup] Thiếu {len(missing_memes)} ảnh meme của nhánh hiện tại -> đang tải tự động...")
         run_cmd([str(py), str(BASE_DIR / "fetch_memes.py")])
     else:
-        print("[ok] Đã có sẵn bộ 15 ảnh meme trong memes/")
+        print(f"[ok] Đã có sẵn đủ {len(expected_ids)} ảnh meme cho nhánh hiện tại trong memes/")
 
 
 def main() -> int:
