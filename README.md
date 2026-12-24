@@ -36,7 +36,7 @@
 
 ## Khởi chạy nhanh (Windows / Linux / macOS)
 
-Các script khởi chạy sẽ **tự động cài đặt môi trường Python 3.12 (`.venv`), thư viện, đủ 8 model AI và bộ 21 ảnh meme** ở lần chạy đầu tiên rồi tự mở Web Booth trên trình duyệt:
+Bộ 21 ảnh meme đã được đóng gói sẵn trong `memes/`. Các script khởi chạy sẽ **tự động cài đặt môi trường Python 3.12 (`.venv`), thư viện và 8 model AI** ở lần chạy đầu tiên rồi tự mở Web Booth trên trình duyệt:
 
 - **Windows:** double-click `run.bat` (hoặc chạy `run.bat` trong Terminal)
 - **macOS:** double-click `run.command` hoặc chạy `./run.sh`
@@ -55,7 +55,7 @@ python3 run.py --camera-url http://192.168.1.50:8080/video  # Mở trực tiếp
 python3 run.py --phone-port 8766                    # Đổi cổng HTTPS cho Camera ĐT (/phone)
 python3 run.py --no-face-memes                      # Chỉ dùng 15 meme tay/cơ thể/cầm ly
 python3 run.py --debug                              # Hiện khung xương, cử chỉ, cảm xúc, AU & khung YOLO
-python3 run.py --setup-only                         # Chỉ cài đặt dependencies, 8 model & 21 ảnh meme
+python3 run.py --setup-only                         # Chỉ cài đặt dependencies & 8 model AI (tải lại ảnh nếu thiếu)
 ```
 
 ### Mẹo dùng Camera Điện Thoại
@@ -81,4 +81,4 @@ python3 run.py --setup-only
 
 ## License
 
-Phát hành theo giấy phép [MIT License](LICENSE).
+Mã nguồn được phát hành theo giấy phép [MIT License](LICENSE). Các hình ảnh meme minh họa trong thư mục `memes/` thuộc bản quyền của các chủ sở hữu tương ứng và chỉ được đính kèm phục vụ mục đích cá nhân, học tập và minh họa.
