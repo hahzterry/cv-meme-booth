@@ -117,8 +117,11 @@ def make_hand(
     mt = middle_tip or (px + 0.02, py - palm_size * 1.4)
     tt = thumb_tip or (px - 0.05, py)
     scores = {ml_gesture: ml_gesture_score} if ml_gesture != "None" else {}
+    lms = [(px, py, 0.0)] * 21
+    lms[0] = (px, py + palm_size * 0.6, 0.0)
+    lms[9] = (px, py - palm_size * 0.4, 0.0)
     return HandFeatures(
-        landmarks=[(px, py, 0.0)] * 21,
+        landmarks=lms,
         handedness="Right",
         wrist=(px, py + palm_size * 0.6),
         palm_center=palm,
@@ -266,7 +269,51 @@ def run_unit_tests():
     assert classify_meme(laugh_sig, baseline=base)[0] is None, "Laughing face must NOT trigger Pikachu or Chill Guy"
     desk_cup = FrameSignals(face=face, hands=[], cups=[CupBox(0.82, 0.78, 0.95, 0.96, score=0.88)], cup_is_held=False)
     assert classify_meme(desk_cup, baseline=base)[0] is None
-    print("[PASS] Anti-false-positive guards (Speech Gate, Face Toggle OFF, Neutral, Laugh, Desk Cup) verified!")
+
+    # Guard 4b: 3D Depth & Hand-vs-Face Separation (hand thrust forward toward camera overlapping face in 2D!)
+    # Realistic 16:9 face (fw=0.18, fh=0.38 -> fw_iso=0.32); pointing hand closer to camera (palm_size=0.29 -> ratio=0.91)
+    face_16_9 = make_face(width=0.18, height=0.38)
+    fwd_pointing = FrameSignals(
+        face=face_16_9,
+        hands=[make_hand(palm=(0.50, 0.64), palm_size=0.29, index_tip=(0.50, 0.54), index_angle_deg=5.0, index_pointing_up=True, is_index_only=True)],
+        aspect_ratio=16.0 / 9.0,
+    )
+    got_fwd, _, _, _ = classify_meme(fwd_pointing, baseline=base)
+    assert got_fwd == "leo_pointing", f"Forward pointing hand overlapping mouth must fire leo_pointing, got {got_fwd}"
+
+    # Hand hovering 0.45*fw away to the side of temple must NOT fire roll_safe!
+    far_temple = FrameSignals(
+        face=face_16_9,
+        hands=[make_hand(palm=(0.24, 0.45), palm_size=0.16, index_tip=(0.33, 0.38), is_index_only=True)],
+        aspect_ratio=16.0 / 9.0,
+    )
+    got_far, _, _, _ = classify_meme(far_temple, baseline=base)
+    assert got_far != "roll_safe", f"Hand hovering far from temple must NOT fire roll_safe, got {got_far}"
+
+    # Two hands raised wide apart at 1.25*fw from head center must NOT fire shocked_black_guy!
+    wide_hands = FrameSignals(
+        face=face_16_9,
+        hands=[make_hand(palm=(0.22, 0.42), palm_size=0.15, is_open_palm=True), make_hand(palm=(0.78, 0.42), palm_size=0.15, is_open_palm=True)],
+        aspect_ratio=16.0 / 9.0,
+    )
+    got_wide, _, _, _ = classify_meme(wide_hands, baseline=base)
+    assert got_wide != "shocked_black_guy", f"Wide hands far from head must NOT fire shocked_black_guy, got {got_wide}"
+
+    # World Z check: hand 35cm forward of nose overlapping temple in 2D must NOT fire roll_safe!
+    world_fwd = [(0.0, 0.0, 0.0, 0.95)] * 33
+    world_fwd[15] = (-0.1, 0.0, -0.35, 0.95)  # 35cm closer to camera than nose (z=0)
+    pose_fwd = make_pose({15: (0.41, 0.50, 0.95), 16: (0.75, 0.80, 0.95)})
+    pose_fwd.world_landmarks = world_fwd
+    fwd_temple = FrameSignals(
+        face=face_16_9,
+        hands=[make_hand(palm=(0.41, 0.44), palm_size=0.16, index_tip=(0.42, 0.37), is_index_only=True)],
+        pose=pose_fwd,
+        aspect_ratio=16.0 / 9.0,
+    )
+    got_z, _, _, _ = classify_meme(fwd_temple, baseline=base)
+    assert got_z == "leo_pointing", f"Hand 35cm forward of nose overlapping temple must fire leo_pointing, got {got_z}"
+
+    print("[PASS] Anti-false-positive & 3D Hand-vs-Face Separation guards verified!")
 
     # Guard 5: Personal ML 512-dim LibreFace AU Embedding Few-Shot test
     with tempfile.TemporaryDirectory() as tmp:

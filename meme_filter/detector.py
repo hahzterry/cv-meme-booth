@@ -126,9 +126,10 @@ class FaceFeatures:
 
 @dataclass
 class PoseFeatures:
-    """Extracted body landmarks (normalized x, y, visibility)."""
+    """Extracted body landmarks (normalized x, y, visibility) + optional 3D world landmarks (meters)."""
 
     landmarks: list[tuple[float, float, float]]
+    world_landmarks: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 @dataclass
@@ -145,6 +146,7 @@ class FrameSignals:
     face_expr: FaceExpressionSignals | None = None
     is_talking: bool = False
     jaw_motion_std: float = 0.0
+    aspect_ratio: float = 1.0
 
 
 @dataclass
@@ -464,30 +466,93 @@ def classify_meme(
         add("six_seven_kid", conf, why)
         return "six_seven_kid", conf, why, candidates
 
+    aspect = max(0.5, float(getattr(signals, "aspect_ratio", 1.0) or 1.0))
+    fw_iso = max(face.width * aspect, 0.04) if face is not None else 0.22
+
+    def d_fw(a: tuple[float, float], b: tuple[float, float]) -> float:
+        """Aspect-corrected 2D distance expressed in multiples of actual face width."""
+        return math.hypot((a[0] - b[0]) * aspect, a[1] - b[1]) / fw_iso
+
+    def palm_ratio_to_face(h: HandFeatures) -> float:
+        """Anatomical scale cue: palm_size / face_width.
+        Touching face ~0.35-0.70; thrust forward toward camera jumps >0.78 due to perspective!
+        """
+        if face is None:
+            return 0.5
+        if len(h.landmarks) >= 18:
+            d1 = math.hypot((h.wrist[0] - h.landmarks[9][0]) * aspect, h.wrist[1] - h.landmarks[9][1])
+            d2 = math.hypot((h.landmarks[5][0] - h.landmarks[17][0]) * aspect, h.landmarks[5][1] - h.landmarks[17][1])
+            iso_palm = max(d1, d2)
+            if iso_palm > 0.01:
+                return iso_palm / fw_iso
+        return h.palm_size / max(face.width, 0.04)
+
+    def hand_forward_dz_m(h: HandFeatures) -> float:
+        """3D metric depth cue (meters): positive when wrist is closer to camera than nose."""
+        if pose is None or len(pose.world_landmarks) <= POSE_RIGHT_WRIST or len(pose.landmarks) <= POSE_RIGHT_WRIST:
+            return 0.0
+        nose_w = pose.world_landmarks[POSE_NOSE]
+        best_idx = None
+        best_d = 0.26
+        for idx in (POSE_LEFT_WRIST, POSE_RIGHT_WRIST):
+            pl = pose.landmarks[idx]
+            if pl[2] < 0.45:
+                continue
+            d2 = math.hypot((h.wrist[0] - pl[0]) * aspect, h.wrist[1] - pl[1])
+            if d2 < best_d:
+                best_d = d2
+                best_idx = idx
+        if best_idx is None:
+            return 0.0
+        ww = pose.world_landmarks[best_idx]
+        if ww[3] < 0.45 or nose_w[3] < 0.45:
+            return 0.0
+        return float(nose_w[2] - ww[2])
+
+    def hand_at_face_plane(h: HandFeatures, max_palm_ratio: float = 0.74, max_forward_m: float = 0.24) -> bool:
+        """True only if hand is at face depth (not extended forward toward the webcam)."""
+        return palm_ratio_to_face(h) <= max_palm_ratio and hand_forward_dz_m(h) <= max_forward_m
+
     # =========================================================================
     # TIER 3: TWO-HAND & FULL-BODY POSES
     # =========================================================================
-    # Shocked Black Guy: both hands hugging sides/top of head + mouth clearly open
+    # Shocked Black Guy: both hands tightly hugging sides of head at face depth
     hands_near_head = False
     if face is not None:
-        head_r = max(face.width * 1.15, 0.16)
         if len(hands) >= 2:
             near_cnt = sum(
                 1
                 for h in hands
-                if _dist2d(h.palm_center, face.center) < head_r * 1.40
-                and h.palm_center[1] < face.chin[1] + face.height * 0.12
-                and abs(h.palm_center[0] - face.center[0]) > face.width * 0.28
+                if d_fw(h.palm_center, face.center) <= 0.92
+                and 0.30 <= abs(h.palm_center[0] - face.center[0]) / max(face.width, 0.04) <= 0.90
+                and (face.forehead[1] - face.height * 0.14) <= h.palm_center[1] <= (face.chin[1] + face.height * 0.06)
+                and hand_at_face_plane(h, max_palm_ratio=0.80, max_forward_m=0.25)
             )
             if near_cnt >= 2:
                 hands_near_head = True
         if not hands_near_head and pose is not None and len(pose.landmarks) > POSE_RIGHT_WRIST:
             lw, rw = pose.landmarks[POSE_LEFT_WRIST], pose.landmarks[POSE_RIGHT_WRIST]
             le, re = pose.landmarks[POSE_LEFT_EAR], pose.landmarks[POSE_RIGHT_EAR]
-            if lw[2] > 0.50 and rw[2] > 0.50 and le[2] > 0.40 and re[2] > 0.40:
-                d_l = math.hypot(lw[0] - le[0], lw[1] - le[1])
-                d_r = math.hypot(rw[0] - re[0], rw[1] - re[1])
-                if d_l < head_r * 1.10 and d_r < head_r * 1.10 and lw[1] < face.chin[1] and rw[1] < face.chin[1]:
+            if lw[2] > 0.55 and rw[2] > 0.55 and le[2] > 0.45 and re[2] > 0.45:
+                d_l = d_fw((lw[0], lw[1]), (le[0], le[1]))
+                d_r = d_fw((rw[0], rw[1]), (re[0], re[1]))
+                d_lc = d_fw((lw[0], lw[1]), face.center)
+                d_rc = d_fw((rw[0], rw[1]), face.center)
+                z_ok = True
+                if len(pose.world_landmarks) > POSE_RIGHT_WRIST:
+                    nz = pose.world_landmarks[POSE_NOSE][2]
+                    lw_fwd = nz - pose.world_landmarks[POSE_LEFT_WRIST][2]
+                    rw_fwd = nz - pose.world_landmarks[POSE_RIGHT_WRIST][2]
+                    z_ok = (lw_fwd <= 0.25) and (rw_fwd <= 0.25)
+                if (
+                    d_l <= 0.65
+                    and d_r <= 0.65
+                    and d_lc <= 0.96
+                    and d_rc <= 0.96
+                    and lw[1] < face.chin[1]
+                    and rw[1] < face.chin[1]
+                    and z_ok
+                ):
                     hands_near_head = True
 
     if hands_near_head:
@@ -573,49 +638,66 @@ def classify_meme(
         return top[0], top[1], top[2], candidates
 
     # =========================================================================
-    # TIER 4: ONE-HAND + FACE RELATIVE POSES (strict fingertip-to-anchor proximity)
+    # TIER 4: ONE-HAND + FACE RELATIVE POSES
+    # Strict aspect-corrected 2D proximity + 3D depth / palm-scale plane guard!
     # =========================================================================
     if face is not None and hands:
-        fw = face.width
-        fh = face.height
+        fw = max(face.width, 0.04)
+        fh = max(face.height, 0.04)
         for h in hands:
+            # Reject hands thrust forward closer to the camera or whose palm is far from the head
+            if not hand_at_face_plane(h, max_palm_ratio=0.74, max_forward_m=0.24):
+                continue
+            if d_fw(h.palm_center, face.center) > 1.15:
+                continue
+
             tip = h.index_tip
 
-            # Roll Safe: index finger clearly pointed at temple / outer brow (ring+pinky curled)
+            # Roll Safe: index finger touching temple / outer brow (strictly at temple height, not Peace/OK)
             d_temple = min(
-                _dist2d(tip, face.left_temple),
-                _dist2d(tip, face.right_temple),
-                _dist2d(tip, face.left_eye_outer),
-                _dist2d(tip, face.right_eye_outer),
+                d_fw(tip, face.left_temple),
+                d_fw(tip, face.right_temple),
+                d_fw(tip, face.left_eye_outer),
+                d_fw(tip, face.right_eye_outer),
             )
+            in_temple_band = (face.forehead[1] - fh * 0.12) <= tip[1] <= (face.nose[1] - fh * 0.02)
             if (
                 h.index_extended
                 and (not h.ring_extended)
                 and (not h.pinky_extended)
-                and d_temple < fw * 0.52
-                and tip[1] < face.nose[1]
+                and (not h.is_peace_sign)
+                and (not h.is_ok_pinch)
+                and d_temple <= 0.36
+                and in_temple_band
             ):
-                conf = min(0.97, 0.84 + max(0.0, (fw * 0.52 - d_temple) / (fw * 0.52)) * 0.12)
-                add("roll_safe", conf, "Ngón trỏ chạm thái dương")
+                conf = min(0.97, 0.85 + max(0.0, (0.36 - d_temple) / 0.36) * 0.12)
+                add("roll_safe", conf, f"Ngón trỏ chạm thái dương (d={d_temple:.2f}fw)")
 
-            # Shushing Face vs Thinking Monkey
-            d_mouth_center = _dist2d(tip, face.mouth_center)
-            d_mouth_corner = min(_dist2d(tip, face.mouth_left), _dist2d(tip, face.mouth_right))
-            d_chin = _dist2d(tip, face.chin)
+            # Shushing Face vs Thinking Monkey (strict aspect-corrected proximity to lips/chin)
+            d_mouth_center = d_fw(tip, face.mouth_center)
+            d_mouth_corner = min(d_fw(tip, face.mouth_left), d_fw(tip, face.mouth_right))
+            d_chin = d_fw(tip, face.chin)
 
-            centered_on_lips = abs(tip[0] - face.mouth_center[0]) < fw * 0.20
+            centered_on_lips = abs(tip[0] - face.mouth_center[0]) / fw <= 0.16
+            in_lips_band = (face.nose[1] - fh * 0.06) <= tip[1] <= (face.chin[1] + fh * 0.02)
+            in_chin_band = (face.nose[1] - fh * 0.02) <= tip[1] <= (face.chin[1] + fh * 0.14)
+
             if (
                 h.is_index_only
                 and h.index_pointing_up
                 and h.index_angle_deg < 22.0
-                and d_mouth_center < fw * 0.36
+                and d_mouth_center <= 0.26
                 and centered_on_lips
+                and in_lips_band
             ):
-                add("shushing", 0.92, f"Ngón trỏ dựng đứng trước môi ({h.index_angle_deg:.0f}°)")
+                add("shushing", 0.92, f"Ngón trỏ dựng đứng chạm môi ({h.index_angle_deg:.0f}°)")
             elif (
                 (h.is_index_only or (h.index_extended and not h.pinky_extended and not h.ring_extended))
-                and min(d_mouth_center, d_mouth_corner, d_chin) < fw * 0.42
-                and tip[1] >= face.nose[1] - fh * 0.04
+                and (not h.is_peace_sign)
+                and (not h.is_ok_pinch)
+                and (not h.is_open_palm)
+                and min(d_mouth_center, d_mouth_corner, d_chin) <= 0.30
+                and in_chin_band
                 and (h.index_angle_deg >= 24.0 or not centered_on_lips or d_chin < d_mouth_center)
             ):
                 add("thinking_monkey", 0.88, f"Ngón trỏ chạm khóe miệng/cằm ({h.index_angle_deg:.0f}°)")
@@ -648,7 +730,11 @@ def classify_meme(
             tag = f"ML Fist {ml_s:.0%}" if ml_s >= 0.55 else "Fist Pump"
             add("success_kid", max(0.87, ml_s), f"Nắm chặt nắm đấm ({tag})")
         if h.is_index_only:
-            away_from_face = face is None or _dist2d(h.index_tip, face.center) > face.width * 0.85
+            away_from_face = (
+                face is None
+                or d_fw(h.index_tip, face.center) > 0.78
+                or not hand_at_face_plane(h, max_palm_ratio=0.74, max_forward_m=0.24)
+            )
             if away_from_face:
                 add("leo_pointing", 0.87, "Chỉ ngón trỏ về phía trước")
 
@@ -1178,12 +1264,18 @@ class MemeDetector:
                             g_scores[g.category_name] = float(g.score)
                 hands_feat.append(extract_hand_features(raw_h, label, g_name, g_score, g_scores))
 
-        # 3. Pose Full
+        # 3. Pose Full (2D normalized + 3D metric world landmarks in meters)
         pose_feat: PoseFeatures | None = None
         pose_res = fut_pose.result()
         if pose_res.pose_landmarks:
+            world_lms: list[tuple[float, float, float, float]] = []
+            if getattr(pose_res, "pose_world_landmarks", None):
+                world_lms = [
+                    (lm.x, lm.y, lm.z, float(lm.visibility)) for lm in pose_res.pose_world_landmarks[0]
+                ]
             pose_feat = PoseFeatures(
-                landmarks=[(lm.x, lm.y, float(lm.visibility)) for lm in pose_res.pose_landmarks[0]]
+                landmarks=[(lm.x, lm.y, float(lm.visibility)) for lm in pose_res.pose_landmarks[0]],
+                world_landmarks=world_lms,
             )
 
         # 4. YOLO11n Cup detection with consecutive-check confirmation
@@ -1233,6 +1325,7 @@ class MemeDetector:
             face_expr=self._last_face_expr,
             is_talking=is_talking,
             jaw_motion_std=jaw_std,
+            aspect_ratio=float(w_img) / max(float(h_img), 1.0),
         )
 
     def process_frame(self, bgr_frame: np.ndarray, now: float | None = None) -> DetectionResult:
