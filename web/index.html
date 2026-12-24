@@ -23,8 +23,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meme Booth — Phòng chụp bắt pose tự động</title>
-  <link rel="stylesheet" href="/styles.css?v=5" />
-  <script defer src="/app.js?v=5"></script>
+  <link rel="stylesheet" href="/styles.css?v=6" />
+  <script defer src="/app.js?v=6"></script>
 </head>
 <body>
   <div class="zine-sheet">
@@ -90,6 +90,7 @@
         <!-- Action Stamps -->
         <div class="action-group">
           <button class="zine-btn zine-btn-rec hidden" id="btnTopExitPreview" title="Thoát chế độ xem thử (ESC)">Tắt xem thử</button>
+          <button class="zine-btn active" id="btnFaceExpr" aria-pressed="true" title="Bật/tắt 6 meme biểu cảm khuôn mặt (EmotiEffLib + LibreFace AU)">Biểu cảm mặt</button>
           <button class="zine-btn" id="btnDebug" aria-pressed="false">Khung xương</button>
           <button class="zine-btn" id="btnCalib">Hiệu chuẩn 2s</button>
           <button class="zine-btn" id="btnSnap">Chụp ảnh</button>
@@ -116,6 +117,8 @@
           <div class="booth-telemetry hidden" id="debugChips">
             <span id="dbgHands">Tay: 0</span>
             <span id="dbgGesture">Cử chỉ: —</span>
+            <span id="dbgEmotion">Cảm xúc: —</span>
+            <span id="dbgAU">AU: —</span>
             <span id="dbgCup">Ly: 0</span>
             <span id="dbgRaw">Thô: —</span>
           </div>
@@ -160,11 +163,11 @@
             <div class="idle-stamp">Ảnh lấy liền</div>
             <div class="idle-title">Chưa in meme</div>
             <p class="idle-desc">
-              Giơ tay, tạo dáng hoặc cầm ly lên trước camera và giữ khoảng 0,3 giây để in ngay tấm meme.
+              Giơ tay, tạo dáng, cầm ly hoặc làm biểu cảm khuôn mặt (giữ yên 0,3 giây) để in ngay tấm meme.
             </p>
             <div class="idle-cues">
               <div class="cue-row"><strong>Absolute Cinema</strong><span>Giơ 2 tay cao ngang vai</span></div>
-              <div class="cue-row"><strong>Thumbs Up Cat</strong><span>Giơ ngón cái hướng lên</span></div>
+              <div class="cue-row"><strong>The Rock Eyebrow</strong><span>Nhướn 1 bên lông mày</span></div>
               <div class="cue-row"><strong>Hide the Pain Harold</strong><span>Cầm ly nước lên trước cam</span></div>
             </div>
           </div>
@@ -176,21 +179,22 @@
             <span class="print-cat hidden" id="memeCategory"></span>
           </div>
           <p class="print-pose" id="memePoseDesc">
-            Chỉ nhận diện tay, dáng cơ thể và cầm ly — không kích nhầm khi nói chuyện.
+            Hỗ trợ 15 tư thế tay/cơ thể/cầm ly + 6 biểu cảm mặt (EmotiEffLib + LibreFace AU, tự khóa khi đang nói chuyện).
           </p>
         </div>
       </aside>
     </main>
 
-    <!-- Bottom: 15-Pose Zine Index -->
-    <section class="index-section" aria-label="Danh mục 15 tư thế">
+    <!-- Bottom: 21-Meme Zine Index -->
+    <section class="index-section" aria-label="Danh mục 21 tư thế và biểu cảm">
       <div class="index-head">
         <div>
-          <h2 class="index-title">Danh mục 15 tư thế</h2>
-          <p class="index-sub">Bấm <strong>Dạy 2 giây</strong> trên bất kỳ thẻ nào để máy học đúng dáng tay và góc camera của riêng bạn.</p>
+          <h2 class="index-title" id="indexTitle">Danh mục 21 tư thế &amp; biểu cảm</h2>
+          <p class="index-sub">Bấm <strong>Dạy 2 giây</strong> trên bất kỳ thẻ nào để máy học đúng dáng tay hoặc biểu cảm mặt của riêng bạn (512-dim AU Embedding).</p>
         </div>
         <div class="filter-bar" id="filterChips" role="tablist" aria-label="Lọc nhóm tư thế">
-          <button class="filter-tab active" data-filter="all">Tất cả (15)</button>
+          <button class="filter-tab active" data-filter="all" id="filterAllBtn">Tất cả (21)</button>
+          <button class="filter-tab" data-filter="Biểu Cảm Mặt">Biểu cảm mặt</button>
           <button class="filter-tab" data-filter="Cử Chỉ 1 Tay">1 tay</button>
           <button class="filter-tab" data-filter="1 Tay + Mặt">Tay + mặt</button>
           <button class="filter-tab" data-filter="2 Tay">2 tay</button>

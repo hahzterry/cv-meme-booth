@@ -1,6 +1,9 @@
-"""V2 Hybrid Computer Vision Engine:
-MediaPipe FaceLandmarker (52 Blendshapes) + GestureRecognizer (ML Hand Gestures)
-+ PoseLandmarker Full + YOLO11n ONNX Cup Detector + Personal Few-Shot ML Classifier.
+"""V3 Hybrid Computer Vision Engine:
+MediaPipe FaceLandmarker (478 pts + 52 Blendshapes + Iris Gaze) + GestureRecognizer (ML Hand Gestures)
++ PoseLandmarker Full + YOLO11n ONNX Cup Detector
++ Option 1: EmotiEffLib ONNX (8 AffectNet Emotions + Valence/Arousal)
++ Option 2: LibreFace 2.0 ONNX (12 FACS AU Presence + 12 AU Intensities + 512-dim AU Embedding)
++ Speech/Blink Rejection Gate + Personal Few-Shot ML Classifier.
 """
 
 from __future__ import annotations
@@ -18,7 +21,9 @@ import numpy as np
 from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
+from meme_filter.face_expression import DualFaceExpressionAnalyzer, FaceExpressionSignals
 from meme_filter.personal_model import (
+    FACE_MEME_IDS,
     NEUTRAL_CLASS,
     PersonalBaseline,
     PersonalMemeClassifier,
@@ -44,6 +49,8 @@ LM_RIGHT_EYE_INNER = 362
 LM_RIGHT_EYE_OUTER = 263
 LM_LEFT_TEMPLE = 127
 LM_RIGHT_TEMPLE = 356
+LM_LEFT_IRIS = 468
+LM_RIGHT_IRIS = 473
 
 # MediaPipe PoseLandmarker indices
 POSE_NOSE = 0
@@ -114,6 +121,7 @@ class FaceFeatures:
     yaw_deg: float
     pitch_deg: float
     roll_deg: float
+    iris_gaze_x: float = 0.0
 
 
 @dataclass
@@ -134,6 +142,9 @@ class FrameSignals:
     cup_is_held: bool = False
     six_seven_score: float = 0.0
     eyes_closed_duration: float = 0.0
+    face_expr: FaceExpressionSignals | None = None
+    is_talking: bool = False
+    jaw_motion_std: float = 0.0
 
 
 @dataclass
@@ -320,6 +331,24 @@ def extract_face_features(
         yaw = ((nose_x - mid_x) / max(width * 0.5, 1e-4)) * 45.0
         pitch, roll = 0.0, 0.0
 
+    # Compute horizontal iris offset ratio in [-1, +1] for geometric side-eye detection
+    iris_gaze_x = 0.0
+    if len(raw_landmarks) > LM_RIGHT_IRIS:
+        def _eye_ratio(outer_i: int, inner_i: int, iris_i: int) -> float | None:
+            x_a = raw_landmarks[outer_i][0]
+            x_b = raw_landmarks[inner_i][0]
+            span = abs(x_b - x_a)
+            if span < 0.008:
+                return None
+            mid = (x_a + x_b) * 0.5
+            return float(np.clip((raw_landmarks[iris_i][0] - mid) / (span * 0.5), -1.0, 1.0))
+
+        r_l = _eye_ratio(LM_LEFT_EYE_OUTER, LM_LEFT_EYE_INNER, LM_LEFT_IRIS)
+        r_r = _eye_ratio(LM_RIGHT_EYE_OUTER, LM_RIGHT_EYE_INNER, LM_RIGHT_IRIS)
+        valid_r = [v for v in (r_l, r_r) if v is not None]
+        if valid_r:
+            iris_gaze_x = float(np.mean(valid_r))
+
     return FaceFeatures(
         landmarks=raw_landmarks,
         blendshapes=blendshapes,
@@ -339,6 +368,7 @@ def extract_face_features(
         yaw_deg=yaw,
         pitch_deg=pitch,
         roll_deg=roll,
+        iris_gaze_x=iris_gaze_x,
     )
 
 
@@ -375,8 +405,9 @@ def is_cup_held(cups: list[CupBox], hands: list[HandFeatures], pose: PoseFeature
 def classify_meme(
     signals: FrameSignals,
     baseline: PersonalBaseline | None = None,
+    face_expressions_enabled: bool = True,
 ) -> tuple[str | None, float, str, list[tuple[str, float, str]]]:
-    """V2 Strict Priority-Ordered Meme Classifier (calibrated against PersonalBaseline)."""
+    """V3 Strict Priority-Ordered Meme Classifier (Pose/Hands/Cup + Option 1 EmotiEffLib + Option 2 LibreFace AU)."""
     base = baseline or PersonalBaseline()
     face = signals.face
     hands = signals.hands
@@ -627,9 +658,197 @@ def classify_meme(
         return top[0], top[1], top[2], candidates
 
     # =========================================================================
-    # No pure face-only triggers (Tier 6 removed per user request for 0% face false positives!)
+    # TIER 6: DUAL-MODEL FACIAL EXPRESSIONS (Option 1 EmotiEffLib + Option 2 LibreFace FACS AU)
+    # Guarded by: 0 active hands, Speech/Jaw-Motion Rejection Gate, and UI toggle!
     # =========================================================================
-    return None, 0.0, "Đang chờ tạo dáng tay / cơ thể / cầm ly...", []
+    if face_expressions_enabled and face is not None and len(hands) == 0:
+        if signals.is_talking:
+            return None, 0.0, "Đang nói chuyện (tạm khóa meme biểu cảm mặt)...", []
+
+        fx = signals.face_expr
+        has_emo = fx is not None and fx.has_emotion
+        has_au = fx is not None and fx.has_au
+
+        emo_surp = fx.emotions.get("Surprise", 0.0) if has_emo else 0.0
+        emo_fear = fx.emotions.get("Fear", 0.0) if has_emo else 0.0
+        emo_hap = fx.emotions.get("Happiness", 0.0) if has_emo else 0.0
+        emo_cont = fx.emotions.get("Contempt", 0.0) if has_emo else 0.0
+        emo_neu = fx.emotions.get("Neutral", 0.0) if has_emo else 0.0
+        valence = fx.valence if has_emo else 0.0
+        arousal = fx.arousal if has_emo else 0.0
+
+        au_pre = fx.au_presence if has_au else {}
+        au_int = fx.au_intensity if has_au else {}
+        au1_p = au_pre.get(1, 0.0)
+        au2_p = au_pre.get(2, 0.0)
+        au4_p = au_pre.get(4, 0.0)
+        au6_p = au_pre.get(6, 0.0)
+        au7_p = au_pre.get(7, 0.0)
+        au12_p = au_pre.get(12, 0.0)
+        au14_p = au_pre.get(14, 0.0)
+        au23_p = au_pre.get(23, 0.0)
+        au24_p = au_pre.get(24, 0.0)
+
+        au4_i = au_int.get(4, 0.0)
+        au5_i = au_int.get(5, 0.0)
+        au12_i = au_int.get(12, 0.0)
+        au25_i = au_int.get(25, 0.0)
+        au26_i = au_int.get(26, 0.0)
+
+        squint_l = bs.get("eyeSquintLeft", 0.0)
+        squint_r = bs.get("eyeSquintRight", 0.0)
+        brow_asym = abs(brow_l_d - brow_r_d)
+        brow_max = max(brow_l_d, brow_r_d)
+        brow_min = min(brow_l_d, brow_r_d)
+        zoom_ratio = face.height / max(base.face_height, 0.12)
+        pitch_delta = face.pitch_deg - base.pitch_deg
+        yaw_abs = abs(face.yaw_deg - base.yaw_deg)
+        iris_delta = abs(face.iris_gaze_x - base.iris_gaze_x)
+
+        # 6.1 Megamind Peeking: lean very close to camera + brow raise + closed mouth
+        close_zoom = (zoom_ratio >= 1.32) if base.calibrated else (face.height >= 0.46)
+        megamind_brow = (
+            max(brow_l_d, brow_r_d, brow_in_d) >= 0.22
+            or (has_au and (au1_p >= 0.45 or au2_p >= 0.45))
+        )
+        if close_zoom and megamind_brow and jaw_open < 0.14 and pitch_delta <= 8.0:
+            conf = min(0.95, 0.80 + max(0.0, zoom_ratio - 1.25) * 0.25)
+            add("megamind_no_bitches", conf, f"Ghé sát cam ({zoom_ratio:.2f}x) + nhướn mày")
+
+        # 6.2 The Rock Eyebrow Raise: strong unilateral brow asymmetry + LibreFace AU1/AU4 tension + non-happy
+        rock_au_ok = (not has_au) or (
+            au1_p >= 0.35 or au2_p >= 0.35 or (au4_p >= 0.50 and au1_p >= 0.20)
+        )
+        rock_emo_ok = (not has_emo) or (emo_hap < 0.45 and emo_neu < 0.72)
+        if (
+            brow_asym >= 0.23
+            and brow_max >= 0.24
+            and brow_min < 0.18
+            and jaw_open < 0.12
+            and rock_au_ok
+            and rock_emo_ok
+        ):
+            conf = min(0.96, 0.78 + brow_asym * 0.35 + (0.05 if au1_p >= 0.50 else 0.0))
+            au_tag = f"AU1={au1_p:.2f} AU4={au4_p:.2f}" if has_au else f"asym={brow_asym:.2f}"
+            add("the_rock_eyebrow", conf, f"Nhướn 1 bên lông mày ({au_tag})")
+
+        # 6.3 IShowSpeed (Trying Not to Laugh): eyes squeezed shut + cheek/lid tightener (AU6/AU7) + suppressed lips
+        eyes_shut_sustain = (blink_l >= 0.56 and blink_r >= 0.56 and signals.eyes_closed_duration >= 0.24)
+        eyes_squint_hard = (squint_l >= 0.48 and squint_r >= 0.48 and blink_l >= 0.45 and blink_r >= 0.45)
+        lips_suppressed = (
+            pucker_delta >= 0.25
+            or press_delta >= 0.22
+            or (has_au and (au23_p >= 0.45 or au24_p >= 0.45 or (au12_p >= 0.45 and jaw_open < 0.06)))
+        )
+        speed_au_ok = (not has_au) or (au7_p >= 0.48 or au6_p >= 0.42)
+        speed_emo_ok = (not has_emo) or (emo_neu < 0.58)
+        if (eyes_shut_sustain or eyes_squint_hard) and lips_suppressed and jaw_open < 0.10 and speed_au_ok and speed_emo_ok:
+            conf = min(0.95, 0.80 + (au7_p * 0.10 if has_au else 0.06))
+            au_tag = f"AU7={au7_p:.2f} AU6={au6_p:.2f}" if has_au else "squint+pucker"
+            add("speed_trying_not_to_laugh", conf, f"Nhắm/nheo mắt + bậm môi nhịn cười ({au_tag})")
+
+        # 6.4 Surprised Pikachu: steady O-mouth + raised brows + Option 1 Surprise/Fear + Option 2 AU1/AU2/AU5
+        pika_brow = (
+            max(brow_in_d, brow_l_d, brow_r_d) >= 0.24
+            or (has_au and (au1_p >= 0.50 or au2_p >= 0.50 or au5_i >= 0.75))
+        )
+        pika_emo_ok = (not has_emo) or ((emo_surp + emo_fear) >= 0.40 and emo_hap < 0.40 and arousal >= 0.18)
+        pika_au_ok = (not has_au) or (au1_p >= 0.45 or au2_p >= 0.45 or au5_i >= 0.70 or au25_i >= 0.65 or au26_i >= 0.55)
+        if jaw_delta >= 0.24 and jaw_open >= 0.26 and pika_brow and pika_emo_ok and pika_au_ok:
+            conf = min(0.96, 0.76 + (emo_surp + emo_fear) * 0.16 + min(jaw_open, 0.6) * 0.12)
+            tag = f"{fx.top_emotion} {fx.top_emotion_score:.0%}, AU5={au5_i:.1f}" if (has_emo and has_au) else f"jaw={jaw_open:.2f}"
+            add("surprised_pikachu", conf, f"Há miệng chữ O ngạc nhiên ({tag})")
+
+        # 6.5 Monkey Puppet (Side Eye): straight head + extreme lateral eye gaze (iris + blendshape)
+        gaze_bs_strong = max(gaze_l_d, gaze_r_d) >= 0.34 and max(eye_look_left, eye_look_right) >= 0.46
+        gaze_iris_strong = iris_delta >= 0.23 and max(eye_look_left, eye_look_right) >= 0.30
+        if (
+            yaw_abs <= 18.0
+            and (gaze_bs_strong or gaze_iris_strong)
+            and blink_l < 0.45
+            and blink_r < 0.45
+            and jaw_open < 0.12
+            and ((not has_emo) or emo_hap < 0.55)
+        ):
+            side = "trái" if (eye_look_left > eye_look_right) else "phải"
+            conf = min(0.94, 0.78 + max(max(gaze_l_d, gaze_r_d), iris_delta) * 0.25)
+            add("monkey_puppet", conf, f"Liếc mắt mạnh sang {side} (iris={iris_delta:.2f})")
+
+        # 6.6 Just a Chill Guy: calm closed-lip smirk (strictest EmotiEffLib + LibreFace AU12/AU14 consensus)
+        chill_lips_closed = jaw_open < 0.08 and ((not has_au) or (au25_i < 0.60 and au26_i < 0.50))
+        chill_emo_ok = (
+            (not has_emo)
+            or (
+                (emo_hap + emo_cont) >= 0.42
+                and valence >= 0.10
+                and arousal <= 0.48
+                and emo_neu < 0.55
+            )
+        )
+        chill_au_ok = (
+            (not has_au)
+            or (
+                (au12_p >= max(0.45, base.au12_pre + 0.25) or au14_p >= 0.45 or au12_i >= 0.60)
+                and au4_i < 0.90
+            )
+        )
+        if (
+            chill_lips_closed
+            and 0.15 <= smile_delta <= 0.68
+            and blink_l < 0.40
+            and blink_r < 0.40
+            and brow_asym < 0.22
+            and chill_emo_ok
+            and chill_au_ok
+        ):
+            conf = min(0.92, 0.75 + min(smile_delta, 0.4) * 0.22 + (0.06 if au12_p >= 0.55 else 0.0))
+            tag = f"V={valence:+.2f} AU12={au12_p:.2f}" if (has_emo and has_au) else f"smirk={smile_delta:.2f}"
+            add("chill_guy", conf, f"Cười mỉm khép môi bình thản ({tag})")
+
+        if candidates:
+            candidates.sort(key=lambda x: x[1], reverse=True)
+            top = candidates[0]
+            return top[0], top[1], top[2], candidates
+
+    return None, 0.0, "Đang chờ tạo dáng tay / cơ thể / cầm ly / biểu cảm mặt...", []
+
+
+class SpeechMotionTracker:
+    """Detects active talking via rolling jaw/mouth motion variance to block face-expression false triggers."""
+
+    def __init__(self, window_sec: float = 0.42):
+        self.window_sec = window_sec
+        self.samples: deque[tuple[float, float]] = deque(maxlen=30)
+
+    def update(self, now: float, face: FaceFeatures | None) -> tuple[bool, float]:
+        while self.samples and (now - self.samples[0][0]) > self.window_sec:
+            self.samples.popleft()
+        if face is None:
+            return False, 0.0
+
+        jaw = face.blendshapes.get("jawOpen", 0.0)
+        self.samples.append((now, jaw))
+        if len(self.samples) < 5:
+            return False, 0.0
+
+        vals = [s[1] for s in self.samples]
+        std = float(np.std(vals))
+        span = max(vals) - min(vals)
+
+        # Count jaw direction reversals (characteristic of syllables while speaking vs steady O-mouth)
+        reversals = 0
+        last_dir = 0
+        for i in range(1, len(vals)):
+            d = vals[i] - vals[i - 1]
+            if abs(d) < 0.015:
+                continue
+            cur_dir = 1 if d > 0 else -1
+            if last_dir != 0 and cur_dir != last_dir:
+                reversals += 1
+            last_dir = cur_dir
+
+        is_talking = (std >= 0.045 and span >= 0.11) or (reversals >= 2 and span >= 0.09)
+        return is_talking, std
 
 
 class SixSevenMotionTracker:
@@ -763,7 +982,10 @@ class MemeSmoother:
 
 
 class MemeDetector:
-    """V2 Hybrid Real-Time Pipeline: Face + GestureRecognizer + Pose Full + YOLO11n + Personal ML."""
+    """V3 Hybrid Real-Time Pipeline:
+    MediaPipe (Face + GestureRecognizer + Pose Full) + YOLO11n Cup
+    + Option 1 EmotiEffLib ONNX + Option 2 LibreFace 2.0 AU ONNX + Speech Gate + Personal ML.
+    """
 
     def __init__(
         self,
@@ -771,16 +993,20 @@ class MemeDetector:
         profile_path: Path | str | None = None,
         cup_detect_every: int = 4,
         cup_persist_sec: float = 0.50,
+        face_expr_every: int = 2,
         video_mode: bool = True,
         detection_mode: str = "hybrid",  # "hybrid", "personal", "auto"
+        face_expressions_enabled: bool = True,
     ):
         self.models_dir = (
             Path(models_dir) if models_dir is not None else Path(__file__).resolve().parent.parent / "models"
         )
         self.cup_detect_every = max(1, cup_detect_every)
         self.cup_persist_sec = cup_persist_sec
+        self.face_expr_every = max(1, face_expr_every)
         self.video_mode = video_mode
         self.detection_mode = detection_mode
+        self.face_expressions_enabled = face_expressions_enabled
 
         cpu_delegate = mp_python.BaseOptions.Delegate.CPU
         run_mode = vision.RunningMode.VIDEO if video_mode else vision.RunningMode.IMAGE
@@ -841,11 +1067,15 @@ class MemeDetector:
             num_threads=4,
         )
 
-        # Personal Baseline + Few-Shot ML Classifier (Option B)
+        # Upgraded V3: Option 1 (EmotiEffLib ONNX) + Option 2 (LibreFace 2.0 FACS AU ONNX)
+        self.face_expr_analyzer = DualFaceExpressionAnalyzer(models_dir=self.models_dir, num_threads=2)
+
+        # Personal Baseline + Few-Shot ML Classifier (V3 with LibreFace 512-dim AU embedding fusion)
         self.personal = PersonalMemeClassifier(profile_path=profile_path)
 
         self._pool = ThreadPoolExecutor(max_workers=4)
         self.motion_tracker = SixSevenMotionTracker()
+        self.speech_tracker = SpeechMotionTracker()
         self.smoother = MemeSmoother(enter_sec=0.28, exit_grace_sec=0.36, vote_window=7, min_votes=5)
 
         self._frame_idx = 0
@@ -853,15 +1083,18 @@ class MemeDetector:
         self._last_cups: list[CupBox] = []
         self._last_cup_time = 0.0
         self._cup_streak = 0
+        self._last_face_expr: FaceExpressionSignals | None = None
         self._eyes_closed_since: float | None = None
         self._fps_times: deque[float] = deque(maxlen=25)
 
     def reset_temporal_state(self):
         self.motion_tracker = SixSevenMotionTracker()
+        self.speech_tracker = SpeechMotionTracker()
         self.smoother = MemeSmoother(enter_sec=0.28, exit_grace_sec=0.36, vote_window=7, min_votes=5)
         self._last_cups = []
         self._last_cup_time = 0.0
         self._cup_streak = 0
+        self._last_face_expr = None
         self._eyes_closed_since = None
 
     def extract_signals(
@@ -869,6 +1102,7 @@ class MemeDetector:
         bgr_frame: np.ndarray,
         now: float | None = None,
         force_cup_check: bool = False,
+        force_face_expr_check: bool = False,
     ) -> FrameSignals:
         if now is None:
             now = time.monotonic()
@@ -968,8 +1202,25 @@ class MemeDetector:
         active_cups = self._last_cups if (now - self._last_cup_time) <= self.cup_persist_sec else []
         held_cup = is_cup_held(active_cups, hands_feat, pose_feat)
 
-        # 5. Dynamic 6-7 motion tracker
+        # 5. Dynamic 6-7 motion tracker + Speech/Jaw-Motion rejection gate
         six_seven_score = self.motion_tracker.update(now, hands_feat)
+        is_talking, jaw_std = self.speech_tracker.update(now, face_feat)
+
+        # 6. Option 1 (EmotiEffLib) + Option 2 (LibreFace FACS AU) on face crop (strided for 25-30 FPS CPU!)
+        run_fx = (
+            self.face_expressions_enabled
+            and face_feat is not None
+            and (
+                force_face_expr_check
+                or not self.video_mode
+                or self._last_face_expr is None
+                or (self._frame_idx % self.face_expr_every == 1)
+            )
+        )
+        if face_feat is None or not self.face_expressions_enabled:
+            self._last_face_expr = None
+        elif run_fx:
+            self._last_face_expr = self.face_expr_analyzer.analyze(bgr_frame, face_feat.landmarks)
 
         return FrameSignals(
             face=face_feat,
@@ -979,6 +1230,9 @@ class MemeDetector:
             cup_is_held=held_cup,
             six_seven_score=six_seven_score,
             eyes_closed_duration=eyes_closed_dur,
+            face_expr=self._last_face_expr,
+            is_talking=is_talking,
+            jaw_motion_std=jaw_std,
         )
 
     def process_frame(self, bgr_frame: np.ndarray, now: float | None = None) -> DetectionResult:
@@ -1002,15 +1256,22 @@ class MemeDetector:
 
         # Personal Few-Shot ML Classifier check (for hybrid / personal modes)
         if self.detection_mode in ("hybrid", "personal") and self.personal.trained_meme_ids():
-            p_id, p_conf, p_reason = self.personal.predict(signals)
+            p_id, p_conf, p_reason = self.personal.predict(
+                signals,
+                face_expressions_enabled=self.face_expressions_enabled,
+            )
             if p_id is not None:
                 raw_id, raw_conf, raw_reason = p_id, p_conf, p_reason
                 candidates = [(p_id, p_conf, p_reason)]
                 src = "personal"
 
-        # V2 Auto ML+Rule Engine (for hybrid fallback or auto-only mode)
+        # V3 Auto ML+Rule Engine (for hybrid fallback or auto-only mode)
         if raw_id is None and self.detection_mode in ("hybrid", "auto"):
-            auto_id, auto_conf, auto_reason, auto_cands = classify_meme(signals, baseline=self.personal.baseline)
+            auto_id, auto_conf, auto_reason, auto_cands = classify_meme(
+                signals,
+                baseline=self.personal.baseline,
+                face_expressions_enabled=self.face_expressions_enabled,
+            )
             # In hybrid mode, if user personally trained a meme, let Personal ML own it
             # (reduces false rules firing on poses the user explicitly re-taught!)
             if (

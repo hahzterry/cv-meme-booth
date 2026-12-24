@@ -49,6 +49,8 @@
   const debugChips = document.getElementById("debugChips");
   const dbgHands = document.getElementById("dbgHands");
   const dbgGesture = document.getElementById("dbgGesture");
+  const dbgEmotion = document.getElementById("dbgEmotion");
+  const dbgAU = document.getElementById("dbgAU");
   const dbgCup = document.getElementById("dbgCup");
   const dbgRaw = document.getElementById("dbgRaw");
 
@@ -58,9 +60,12 @@
   const jobSub = document.getElementById("jobSub");
   const jobFill = document.getElementById("jobFill");
 
+  const btnFaceExpr = document.getElementById("btnFaceExpr");
   const btnDebug = document.getElementById("btnDebug");
   const btnCalib = document.getElementById("btnCalib");
   const btnSnap = document.getElementById("btnSnap");
+  const indexTitle = document.getElementById("indexTitle");
+  const filterAllBtn = document.getElementById("filterAllBtn");
   const memeGrid = document.getElementById("memeGrid");
   const toastEl = document.getElementById("toast");
 
@@ -182,6 +187,7 @@
     });
   });
 
+  btnFaceExpr.addEventListener("click", () => sendControl("toggle", "face_expr"));
   btnDebug.addEventListener("click", () => sendControl("toggle", "debug"));
   btnCalib.addEventListener("click", () => sendControl("calibrate", "1"));
   btnSnap.addEventListener("click", () => sendControl("snapshot", "1"));
@@ -211,7 +217,7 @@
     if (currentFilter === "all") return true;
     if (currentFilter === "trained") return (trainedCounts[meme.id] || 0) >= 5;
     if (currentFilter === "other") {
-      return !["Cử Chỉ 1 Tay", "1 Tay + Mặt", "2 Tay"].includes(meme.category);
+      return !["Cử Chỉ 1 Tay", "1 Tay + Mặt", "2 Tay", "Biểu Cảm Mặt"].includes(meme.category);
     }
     return meme.category === currentFilter;
   }
@@ -280,6 +286,11 @@
     btnDebug.setAttribute("aria-pressed", String(dbgOn));
     debugChips.classList.toggle("hidden", !dbgOn);
 
+    if (typeof state.face_expressions === "boolean") {
+      btnFaceExpr.classList.toggle("active", state.face_expressions);
+      btnFaceExpr.setAttribute("aria-pressed", String(state.face_expressions));
+    }
+
     fpsPill.textContent = `${Math.round(state.fps || 0)} fps`;
     syncResolutionDropdown(state.cam_w, state.cam_h);
 
@@ -296,6 +307,8 @@
     if (dbgOn) {
       dbgHands.textContent = `Tay: ${state.hands}`;
       dbgGesture.textContent = `Cử chỉ: ${state.ml_gestures || "—"}`;
+      if (dbgEmotion) dbgEmotion.textContent = `Cảm xúc: ${state.top_emotion || "—"}${state.is_talking ? " (nói)" : ""}`;
+      if (dbgAU) dbgAU.textContent = `AU: ${state.active_aus || "—"}`;
       dbgCup.textContent = `Ly: ${state.cups}${state.cup_held ? " (đang cầm)" : ""}`;
       dbgRaw.textContent = `Thô: ${state.raw_meme_id || "—"} (${Math.round((state.confidence || 0) * 100)}%)`;
     }
@@ -352,7 +365,7 @@
       memeIdle.classList.remove("hidden");
       memeTitle.textContent = "Chờ tạo dáng";
       memeCategory.classList.add("hidden");
-      memePoseDesc.textContent = "Chỉ nhận diện tay, dáng cơ thể và cầm ly — không kích nhầm khi nói chuyện.";
+      memePoseDesc.textContent = "Hỗ trợ 15 tư thế tay/cơ thể/cầm ly + 6 biểu cảm mặt (EmotiEffLib + LibreFace AU, tự khóa khi đang nói chuyện).";
       memeSourceBadge.textContent = "Sẵn sàng";
       memeSourceBadge.className = "print-source";
       memeConfTag.textContent = "";
@@ -380,6 +393,8 @@
     const res = await fetch("/api/catalog");
     catalog = await res.json();
     catalogById = Object.fromEntries(catalog.map((m) => [m.id, m]));
+    if (indexTitle) indexTitle.textContent = `Danh mục ${catalog.length} tư thế & biểu cảm`;
+    if (filterAllBtn) filterAllBtn.textContent = `Tất cả (${catalog.length})`;
     renderGrid({}, null);
 
     try {

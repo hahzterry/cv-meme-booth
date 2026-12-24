@@ -381,17 +381,30 @@ class MemeRenderer:
     ):
         sig = result.signals
         ml_g = ", ".join(f"{h.ml_gesture}:{h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "—"
-        chips = [
+        fx = getattr(sig, "face_expr", None)
+        emo_txt = f"{fx.top_emotion}:{fx.top_emotion_score:.0%}" if (fx and fx.has_emotion) else "—"
+        au_list = fx.active_au_tags()[:4] if (fx and fx.has_au) else []
+        au_txt = ",".join(au_list) if au_list else "—"
+        row1 = [
             f"Tay: {len(sig.hands)}",
             f"Cử chỉ: {ml_g}",
             f"Ly: {len(sig.cups)}" + (" (cầm)" if sig.cup_is_held else ""),
             f"Thô: {result.raw_meme_id or '—'} ({result.confidence:.0%})",
+        ]
+        row2 = [
+            f"Cảm xúc: {emo_txt}" + (" [nói]" if getattr(sig, "is_talking", False) else ""),
+            f"AU: {au_txt}",
             f"{ENGINE_LABELS.get(det_mode, det_mode)} | {'Calib' if calibrated else 'Chưa calib'}",
         ]
         cx = x
-        for txt in chips:
+        for txt in row1:
             cx = self._draw_stamp(
                 d, cx, y, txt, fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=11, bold=True, mono=True, pad_x=7, pad_y=3
+            ) + 8
+        cx = x
+        for txt in row2:
+            cx = self._draw_stamp(
+                d, cx, y + 28, txt, fg_rgb=COL_INK, bg_rgb=COL_LEMON if txt.startswith("AU:") and au_list else COL_SHEET, shadow_offset=2, size=11, bold=True, mono=True, pad_x=7, pad_y=3
             ) + 8
 
     def _get_visual_guide(self, w: int, h: int) -> Image.Image:
@@ -402,42 +415,56 @@ class MemeRenderer:
         ov = self._get_halftone_paper(w, h)
         d = ImageDraw.Draw(ov)
 
-        # Header stamp
-        self._draw_stamp(d, 28, 22, "Danh mục 15 tư thế", fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=18, bold=True, pad_x=14, pad_y=5)
-        d.text((254, 30), "Chỉ nhận diện tay, cơ thể & cầm ly — bấm G để đóng", font=self.fonts.get(15, True), fill=(*COL_MUTED, 255))
-        d.line([(28, 68), (w - 28, 68)], fill=(*COL_INK, 255), width=2)
+        total = len(self.catalog)
+        self._draw_stamp(d, 24, 18, f"Danh mục {total} meme", fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=3, size=17, bold=True, pad_x=13, pad_y=5)
+        d.text((232, 26), "15 tư thế tay/cơ thể/cầm ly + 6 biểu cảm mặt (EmotiEffLib + LibreFace AU) — bấm G để đóng", font=self.fonts.get(14, True), fill=(*COL_MUTED, 255))
+        d.line([(24, 60), (w - 24, 60)], fill=(*COL_INK, 255), width=2)
 
-        cols, rows = 5, 3
-        pad_x, pad_y = 28, 82
-        gap_x, gap_y = 16, 16
+        cols = 7 if total > 15 else 5
+        rows = (total + cols - 1) // cols
+        pad_x, pad_y = 24, 72
+        gap_x, gap_y = 12, 12
         cw = (w - 2 * pad_x - (cols - 1) * gap_x) // cols
-        ch = (h - pad_y - 34 - (rows - 1) * gap_y) // rows
+        ch = (h - pad_y - 24 - (rows - 1) * gap_y) // rows
 
-        for idx, m in enumerate(self.catalog[:15]):
+        for idx, m in enumerate(self.catalog[: cols * rows]):
             r, c = divmod(idx, cols)
             x1 = pad_x + c * (cw + gap_x)
             y1 = pad_y + r * (ch + gap_y)
             x2, y2 = x1 + cw, y1 + ch
 
-            _draw_zine_box(d, (x1, y1, x2, y2), fill_rgb=COL_SHEET, shadow_offset=4, radius=3)
+            is_face = m.get("category") == "Biểu Cảm Mặt"
+            _draw_zine_box(
+                d,
+                (x1, y1, x2, y2),
+                fill_rgb=COL_SHEET,
+                shadow_rgb=COL_COBALT if is_face else COL_INK,
+                shadow_offset=3,
+                radius=3,
+            )
 
-            thumb_h = max(84, ch - 82)
-            tw, th = cw - 20, thumb_h
+            thumb_h = max(72, ch - 76)
+            tw, th = cw - 16, thumb_h
             rgb = self.images.get(m["id"])
             if rgb is not None:
                 fit = _fit_contain_rgb(rgb, tw, th, bg_rgb=COL_INK)
-                ov.paste(Image.fromarray(fit, mode="RGB").convert("RGBA"), (x1 + 10, y1 + 10))
-                d.rectangle((x1 + 10, y1 + 10, x1 + 10 + tw, y1 + 10 + th), outline=(*COL_INK, 255), width=2)
+                ov.paste(Image.fromarray(fit, mode="RGB").convert("RGBA"), (x1 + 8, y1 + 8))
+                d.rectangle((x1 + 8, y1 + 8, x1 + 8 + tw, y1 + 8 + th), outline=(*COL_INK, 255), width=2)
 
-            self._draw_stamp(d, x1 + 16, y1 + 16, f"#{idx + 1:02d}", fg_rgb=(255, 255, 255), bg_rgb=COL_COBALT, size=11, bold=True, mono=True, pad_x=6, pad_y=2)
+            self._draw_stamp(
+                d, x1 + 13, y1 + 13, f"#{idx + 1:02d}",
+                fg_rgb=COL_INK if is_face else (255, 255, 255),
+                bg_rgb=COL_LEMON if is_face else COL_COBALT,
+                size=10, bold=True, mono=True, pad_x=5, pad_y=2,
+            )
 
-            ty = y1 + 16 + thumb_h
-            tf = self.fonts.get(14, True)
-            title_fit = _wrap_text(d, m["name"], tf, cw - 24, max_lines=1)
-            d.text((x1 + 12, ty), title_fit[0] if title_fit else m["name"], font=tf, fill=(*COL_INK, 255))
-            pf = self.fonts.get(12, False)
-            for li, line in enumerate(_wrap_text(d, m["pose_vi"], pf, cw - 24, max_lines=2)):
-                d.text((x1 + 12, ty + 21 + li * 16), line, font=pf, fill=(*COL_MUTED, 255))
+            ty = y1 + 13 + thumb_h
+            tf = self.fonts.get(13, True)
+            title_fit = _wrap_text(d, m["name"], tf, cw - 18, max_lines=1)
+            d.text((x1 + 9, ty), title_fit[0] if title_fit else m["name"], font=tf, fill=(*COL_INK, 255))
+            pf = self.fonts.get(11, False)
+            for li, line in enumerate(_wrap_text(d, m["pose_vi"], pf, cw - 18, max_lines=2)):
+                d.text((x1 + 9, ty + 18 + li * 15), line, font=pf, fill=(*COL_MUTED, 255))
 
         self._guide_cache[key] = ov
         return ov
@@ -453,6 +480,7 @@ class MemeRenderer:
         status_toast: str = "",
         calibrated: bool = False,
         det_mode: str = "hybrid",
+        face_expressions: bool = True,
         trained_counts: dict[str, int] | None = None,
         train_overlay: dict | None = None,
         banner_overlay: dict | None = None,
@@ -490,8 +518,14 @@ class MemeRenderer:
 
             nx = self._draw_stamp(d, 214, 18, f"{cam_w}×{cam_h} [R]", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=12, mono=True)
             nx = self._draw_stamp(d, nx + 10, 18, f"{result.fps:2.0f} fps", fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=2, size=12, mono=True)
-            self._draw_stamp(
+            nx = self._draw_stamp(
                 d, nx + 10, 18, ENGINE_LABELS.get(det_mode, det_mode), fg_rgb=COL_INK, bg_rgb=COL_LEMON, shadow_offset=2, size=12, bold=True
+            )
+            self._draw_stamp(
+                d, nx + 10, 18, "Biểu cảm mặt: BẬT [F]" if face_expressions else "Biểu cảm mặt: TẮT [F]",
+                fg_rgb=(255, 255, 255) if face_expressions else COL_MUTED,
+                bg_rgb=COL_COBALT if face_expressions else COL_SHEET,
+                shadow_offset=2, size=12, bold=True,
             )
 
             cal_txt = "Đã hiệu chuẩn" if calibrated else "Chưa hiệu chuẩn (B)"
@@ -631,21 +665,22 @@ class MemeRenderer:
                     d.text((fx2 - 24 - dw, cy_c), desc_c, font=self.fonts.get(13, False), fill=(*COL_MUTED, 255))
                     cy_c += 34
 
-                d.text((rx1 + 16, ry2 - 74), "Bấm G xem danh mục ảnh 15 tư thế", font=self.fonts.get(14, True), fill=(*COL_INK, 255))
-                d.text((rx1 + 16, ry2 - 48), "Hoặc mở bản web: python3 run.py --app", font=self.fonts.get(13, False), fill=(*COL_MUTED, 255))
+                d.text((rx1 + 16, ry2 - 74), f"Bấm G xem danh mục ảnh {len(self.catalog)} meme", font=self.fonts.get(14, True), fill=(*COL_INK, 255))
+                d.text((rx1 + 16, ry2 - 48), "Bấm F bật/tắt 6 meme mặt · Web: python3 run.py", font=self.fonts.get(13, False), fill=(*COL_MUTED, 255))
 
             # --- Bottom Zine Hotkey Strip ---
             d.line([(24, 722), (self._split_w - 24, 722)], fill=(*COL_INK, 255), width=2)
             kx = 24
             for k_str, desc in [
                 ("M", "Bố cục"),
+                ("F", "Biểu cảm"),
                 ("R", "Độ phân giải"),
-                ("G", "15 tư thế"),
+                ("G", f"{len(self.catalog)} meme"),
                 ("T", "Dạy 2s"),
                 ("B", "Hiệu chuẩn"),
-                ("P", "Bộ nhận diện"),
-                ("D", "Khung xương"),
-                ("S", "Chụp ảnh"),
+                ("P", "Engine"),
+                ("D", "Debug"),
+                ("S", "Chụp"),
                 ("Q", "Thoát"),
             ]:
                 kx = self._draw_hotkey_stamp(d, kx, 736, k_str, desc)

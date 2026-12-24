@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch & catalog 15 high-accuracy pose, hand-gesture, and held-cup memes for CV Meme Filter."""
+"""Fetch & catalog 21 memes: 15 pose/hand/cup + 6 facial-expression memes powered by EmotiEffLib + LibreFace AU."""
 
 import json
 import re
@@ -158,6 +158,61 @@ MEME_SOURCES = [
         "cv_signals": ["holding_cup"],
         "urls": ["https://i.imgflip.com/gk5el.jpg"],
         "rank": "#43 Imgflip Top 100",
+    },
+    # --- 6 Facial Expression Memes (powered by EmotiEffLib ONNX + LibreFace FACS AU + Gaze + Speech Gate) ---
+    {
+        "id": "the_rock_eyebrow",
+        "name": "The Rock Eyebrow Raise",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Nhướn cao 1 bên lông mày, bên kia hạ/giữ nguyên (AU1/AU2 lệch bên)",
+        "cv_signals": ["asymmetric_eyebrow_raise", "libreface_au1_au2"],
+        "urls": ["https://i.imgflip.com/5xpmus.png"],
+        "rank": "Viral Reaction",
+    },
+    {
+        "id": "monkey_puppet",
+        "name": "Monkey Puppet (Side Eye)",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Giữ đầu thẳng nhưng liếc tròng mắt mạnh sang trái hoặc phải",
+        "cv_signals": ["extreme_side_eye_gaze"],
+        "urls": ["https://i.imgflip.com/2gnnjh.jpg"],
+        "rank": "#18 Imgflip Top 100",
+    },
+    {
+        "id": "surprised_pikachu",
+        "name": "Surprised Pikachu",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Há miệng chữ O giữ yên + trợn mắt & nhướn mày (Surprise + AU5/AU26)",
+        "cv_signals": ["emotion_surprise", "libreface_au5_au26"],
+        "urls": ["https://i.imgflip.com/2kbn1e.jpg"],
+        "rank": "#31 Imgflip Top 100",
+    },
+    {
+        "id": "speed_trying_not_to_laugh",
+        "name": "IShowSpeed (Nhịn Cười)",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Nhắm tịt / nheo chặt 2 mắt + bậm chặt môi nhịn cười (AU6/AU7 + AU23/AU24)",
+        "cv_signals": ["eyes_squint_shut", "libreface_au23_au24"],
+        "urls": ["https://i.imgflip.com/a9zzjo.jpg"],
+        "rank": "Viral TikTok / Stream",
+    },
+    {
+        "id": "megamind_no_bitches",
+        "name": "Megamind Peeking",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Ghé sát mặt vào gần camera + cúi nhẹ đầu nhìn lên & nhướn mày (AU1/AU2)",
+        "cv_signals": ["close_face_zoom", "brow_raise_pitch_down"],
+        "urls": ["https://i.imgflip.com/65939r.jpg"],
+        "rank": "Viral Reaction",
+    },
+    {
+        "id": "chill_guy",
+        "name": "Just a Chill Guy",
+        "category": "Biểu Cảm Mặt",
+        "pose_vi": "Khép kín môi và cười mỉm nhẹ bình thản (AU12 nhẹ, AU25=0, giữ yên)",
+        "cv_signals": ["closed_lip_smirk", "libreface_au12_calm"],
+        "urls": ["https://i.imgflip.com/9axcnp.jpg"],
+        "rank": "Viral 2024-2025",
     },
 ]
 

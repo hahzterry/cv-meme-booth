@@ -70,7 +70,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--height", type=int, default=720, help="Capture height (default: 720)")
     p.add_argument("--mode", choices=MODES, default="split", help="Initial display mode")
     p.add_argument("--engine", choices=ENGINES, default="hybrid", help="Detection engine (hybrid/personal/auto)")
-    p.add_argument("--debug", action="store_true", help="Show neon landmarks, ML gestures & YOLO cup boxes")
+    p.add_argument("--debug", action="store_true", help="Show landmarks, ML gestures, Emotions/AUs & YOLO cup boxes")
+    p.add_argument("--no-face-memes", action="store_true", help="Start with the 6 facial-expression memes disabled")
     p.add_argument("--calibrate", action="store_true", help="Start 2s NEUTRAL baseline calibration immediately")
     p.add_argument("--no-mirror", action="store_true", help="Disable horizontal webcam mirror flip")
     p.add_argument("--web", action="store_true", help="Run Meme Booth Web UI in browser (default)")
@@ -196,11 +197,17 @@ def switch_camera_resolution(
 def main() -> int:
     args = parse_args()
 
-    print("Đang khởi tạo CV Meme Studio V2 Pro (15 Pose/Gesture/Cup Memes)...")
-    detector = MemeDetector(models_dir=BASE_DIR / "models", detection_mode=args.engine)
+    print("Đang khởi tạo Meme Booth V3 (21 Memes: Pose/Hands/Cup + EmotiEffLib + LibreFace AU)...")
+    detector = MemeDetector(
+        models_dir=BASE_DIR / "models",
+        detection_mode=args.engine,
+        face_expressions_enabled=not args.no_face_memes,
+    )
     renderer = MemeRenderer(base_dir=BASE_DIR)
     print(
         f"Đã nạp {len(renderer.images)}/{len(renderer.catalog)} ảnh meme | "
+        f"EmotiEffLib={detector.face_expr_analyzer.has_emotion_model} | "
+        f"LibreFaceAU={detector.face_expr_analyzer.has_au_model} | "
         f"Calibrated={detector.personal.baseline.calibrated} | "
         f"Personal trained={len(detector.personal.trained_meme_ids())} meme"
     )
@@ -299,7 +306,13 @@ def main() -> int:
             elif key == "toggle":
                 if value == "debug":
                     state["debug"] = not state["debug"]
-                    set_toast(f"Debug Landmarks: {'BẬT' if state['debug'] else 'TẮT'}")
+                    set_toast(f"Khung xương & Telemetry: {'BẬT' if state['debug'] else 'TẮT'}")
+                elif value == "face_expr":
+                    detector.face_expressions_enabled = not detector.face_expressions_enabled
+                    set_toast(
+                        f"Nhận diện biểu cảm mặt (EmotiEffLib + LibreFace AU): "
+                        f"{'BẬT' if detector.face_expressions_enabled else 'TẮT'}"
+                    )
                 elif value == "guide":
                     state["guide"] = not state["guide"]
             elif key == "snapshot":
@@ -324,6 +337,7 @@ def main() -> int:
                 "calibrated": detector.personal.baseline.calibrated,
                 "trained_count": len(detector.personal.trained_meme_ids()),
                 "debug": state["debug"],
+                "face_expressions": detector.face_expressions_enabled,
                 "cam_w": state["cur_res"][0],
                 "cam_h": state["cur_res"][1],
                 "toast": state["toast"],
@@ -352,9 +366,9 @@ def main() -> int:
         print("\nĐang mở cửa sổ Meme Booth (Desktop Zine Photo Booth UI)...")
         print(
             "Phím tắt:\n"
-            "  [G] Xem bảng ảnh 15 tư thế   |  [M] Đổi bố cục (Chia đôi / Góc / Toàn màn)\n"
-            "  [R] Đổi độ phân giải camera  |  [T] Tự dạy pose 2s ([ / ], SPACE, X)  |  [B] Hiệu chuẩn 2s\n"
-            "  [P] Đổi Engine  |  [D] Khung xương  |  [S] Chụp ảnh  |  [Q] Thoát\n"
+            "  [G] Xem bảng ảnh 21 meme     |  [M] Đổi bố cục (Chia đôi / Góc / Toàn màn)\n"
+            "  [F] Bật/tắt 6 meme mặt       |  [R] Đổi độ phân giải camera  |  [B] Hiệu chuẩn 2s\n"
+            "  [T] Tự dạy pose 2s ([ / ], SPACE, X)  |  [P] Engine  |  [D] Debug  |  [S] Chụp  |  [Q] Thoát\n"
         )
 
     window_name = "Meme Booth"
@@ -444,6 +458,10 @@ def main() -> int:
 
                 sig = result.signals
                 ml_str = ", ".join(f"{h.ml_gesture} {h.ml_gesture_score:.0%}" for h in sig.hands) if sig.hands else "none"
+                fx = sig.face_expr
+                emo_str = f"{fx.top_emotion} {fx.top_emotion_score:.0%}" if (fx is not None and fx.has_emotion) else "—"
+                au_tags = fx.active_au_tags()[:5] if (fx is not None and fx.has_au) else []
+                au_str = ", ".join(au_tags) if au_tags else "—"
                 web_server.update_state(
                     {
                         "active_meme_id": result.active_meme_id,
@@ -461,6 +479,10 @@ def main() -> int:
                         "ml_gestures": ml_str,
                         "cups": len(sig.cups),
                         "cup_held": sig.cup_is_held,
+                        "face_expressions": detector.face_expressions_enabled,
+                        "top_emotion": emo_str,
+                        "active_aus": au_str,
+                        "is_talking": sig.is_talking,
                         "mode": MODES[state["mode_idx"]],
                         "engine": detector.detection_mode,
                         "debug": state["debug"],
@@ -480,6 +502,7 @@ def main() -> int:
                         manual_meme_id=manual_id,
                         calibrated=detector.personal.baseline.calibrated,
                         det_mode=detector.detection_mode,
+                        face_expressions=detector.face_expressions_enabled,
                         trained_counts=trained_counts,
                     )
                     snapshots_dir.mkdir(parents=True, exist_ok=True)
@@ -573,6 +596,9 @@ def main() -> int:
                 elif key in (ord("d"), ord("D")):
                     state["debug"] = not state["debug"]
                     set_toast(f"Debug: {'BẬT' if state['debug'] else 'TẮT'}")
+                elif key in (ord("f"), ord("F")):
+                    detector.face_expressions_enabled = not detector.face_expressions_enabled
+                    set_toast(f"Biểu cảm mặt (6 meme): {'BẬT' if detector.face_expressions_enabled else 'TẮT'}")
                 elif key in (ord("g"), ord("G")):
                     state["guide"] = not state["guide"]
                 elif key in (ord("s"), ord("S")):

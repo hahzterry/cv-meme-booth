@@ -30,6 +30,10 @@ REQUIRED_MODELS = [
     "gesture_recognizer.task",
     "pose_landmarker_full.task",
     "yolo11n.onnx",
+    "enet_b0_8_va_mtl.onnx",
+    "libreface_au_encoder.onnx",
+    "libreface_au_intensity.onnx",
+    "libreface_au_presence.onnx",
 ]
 REQUIRED_IMPORTS = ["cv2", "mediapipe", "onnxruntime", "numpy", "PIL", "requests"]
 SUPPORTED_MIN = (3, 10)
@@ -217,7 +221,7 @@ def ensure_assets(py: Path):
         print(f"[setup] Thiếu {len(missing_models)} model AI -> đang tải tự động...")
         run_cmd([str(py), str(BASE_DIR / "download_models.py")])
     else:
-        print(f"[ok] Đủ {len(REQUIRED_MODELS)} model AI trong models/")
+        print(f"[ok] Đủ {len(REQUIRED_MODELS)} model AI (MediaPipe + YOLO11n + EmotiEffLib + LibreFace AU) trong models/")
 
     expected_ids = _expected_meme_ids()
     existing_stems = {p.stem for p in MEMES_DIR.glob("*")} if MEMES_DIR.exists() else set()

@@ -1,15 +1,17 @@
-"""Automated V2 tests for the 15-meme pose/gesture/cup pack, Desktop GUI, and Web Studio."""
+"""Automated V3 tests for all 21 memes (15 pose/hand/cup + 6 EmotiEffLib & LibreFace AU facial expressions),
+Speech Rejection Gate, Personal 512-dim AU Embedding Few-Shot, Desktop GUI, and Web Studio.
+"""
 
 from __future__ import annotations
 
 import json
 import sys
 import tempfile
-import time
 import urllib.request
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
@@ -20,12 +22,13 @@ from meme_filter.detector import (  # noqa: E402
     FrameSignals,
     HandFeatures,
     MemeDetector,
-    MemeSmoother,
     PoseFeatures,
-    SixSevenMotionTracker,
+    SpeechMotionTracker,
     classify_meme,
 )
+from meme_filter.face_expression import FaceExpressionSignals  # noqa: E402
 from meme_filter.personal_model import (  # noqa: E402
+    NEUTRAL_CLASS,
     PersonalBaseline,
     PersonalMemeClassifier,
 )
@@ -33,7 +36,15 @@ from meme_filter.renderer import MemeRenderer  # noqa: E402
 from meme_filter.web_server import WebStreamServer  # noqa: E402
 
 
-def make_face(center=(0.5, 0.45), width=0.22, height=0.28, yaw_deg=0.0, blendshapes=None) -> FaceFeatures:
+def make_face(
+    center=(0.5, 0.45),
+    width=0.22,
+    height=0.28,
+    yaw_deg=0.0,
+    pitch_deg=0.0,
+    iris_gaze_x=0.0,
+    blendshapes=None,
+) -> FaceFeatures:
     cx, cy = center
     return FaceFeatures(
         landmarks=[(cx, cy, 0.0)] * 478,
@@ -52,8 +63,33 @@ def make_face(center=(0.5, 0.45), width=0.22, height=0.28, yaw_deg=0.0, blendsha
         right_eye_outer=(cx + width * 0.35, cy - height * 0.12),
         forehead=(cx, cy - height * 0.45),
         yaw_deg=yaw_deg,
-        pitch_deg=0.0,
+        pitch_deg=pitch_deg,
         roll_deg=0.0,
+        iris_gaze_x=iris_gaze_x,
+    )
+
+
+def make_fx(
+    emotions: dict[str, float] | None = None,
+    valence: float = 0.0,
+    arousal: float = 0.0,
+    au_presence: dict[int, float] | None = None,
+    au_intensity: dict[int, float] | None = None,
+    au_embedding: np.ndarray | None = None,
+) -> FaceExpressionSignals:
+    emos = {"Neutral": 0.8} | (emotions or {})
+    top_e = max(emos.items(), key=lambda kv: kv[1])
+    return FaceExpressionSignals(
+        emotions=emos,
+        top_emotion=top_e[0],
+        top_emotion_score=top_e[1],
+        valence=valence,
+        arousal=arousal,
+        au_presence=au_presence or {},
+        au_intensity=au_intensity or {},
+        au_embedding=au_embedding,
+        has_emotion=True,
+        has_au=True,
     )
 
 
@@ -122,12 +158,13 @@ def make_pose(overrides: dict[int, tuple[float, float, float]]) -> PoseFeatures:
 def run_unit_tests():
     catalog = MemeRenderer(base_dir=BASE_DIR).catalog
     expected_ids = {m["id"] for m in catalog}
-    assert len(expected_ids) == 15, f"Expected 15 pose/gesture/cup memes, got {len(expected_ids)}"
+    assert len(expected_ids) == 21, f"Expected 21 memes (15 pose + 6 face), got {len(expected_ids)}"
 
     face = make_face()
     base = PersonalBaseline(calibrated=True, face_height=0.28)
 
     cases = [
+        # 15 Pose / Hand / Cup Memes
         ("absolute_cinema", FrameSignals(face=face, hands=[make_hand(palm=(0.16, 0.36), is_open_palm=True, ml_gesture="Open_Palm", ml_gesture_score=0.9), make_hand(palm=(0.84, 0.36), is_open_palm=True, ml_gesture="Open_Palm", ml_gesture_score=0.9)])),
         ("shocked_black_guy", FrameSignals(face=face, hands=[make_hand(palm=(0.35, 0.42), is_open_palm=True), make_hand(palm=(0.65, 0.42), is_open_palm=True)])),
         ("thinking_monkey", FrameSignals(face=face, hands=[make_hand(palm=(0.56, 0.60), index_tip=(0.54, 0.53), index_angle_deg=55.0, is_index_only=True)])),
@@ -143,56 +180,144 @@ def run_unit_tests():
         ("six_seven_kid", FrameSignals(face=face, hands=[make_hand(palm=(0.32, 0.68), is_open_palm=True), make_hand(palm=(0.68, 0.60), is_open_palm=True)], six_seven_score=0.85)),
         ("disappointed_fan", FrameSignals(face=face, pose=make_pose({11: (0.40, 0.45, 0.9), 12: (0.60, 0.45, 0.9), 13: (0.26, 0.62, 0.9), 14: (0.74, 0.62, 0.9), 15: (0.42, 0.72, 0.9), 16: (0.58, 0.72, 0.9), 23: (0.43, 0.76, 0.9), 24: (0.57, 0.76, 0.9)}))),
         ("hide_the_pain_harold", FrameSignals(face=face, hands=[make_hand(palm=(0.48, 0.72), is_closed_fist=True)], cups=[CupBox(0.42, 0.62, 0.58, 0.84, score=0.78, label="cup")], cup_is_held=True)),
+        # 6 Facial Expression Memes (Option 1 EmotiEffLib + Option 2 LibreFace FACS AU + Iris Gaze)
+        (
+            "the_rock_eyebrow",
+            FrameSignals(
+                face=make_face(blendshapes={"browOuterUpRight": 0.55, "browOuterUpLeft": 0.06, "jawOpen": 0.01}),
+                face_expr=make_fx(emotions={"Anger": 0.75, "Neutral": 0.10, "Happiness": 0.01}, au_presence={1: 0.82, 4: 0.95}),
+            ),
+        ),
+        (
+            "monkey_puppet",
+            FrameSignals(
+                face=make_face(yaw_deg=4.0, iris_gaze_x=0.35, blendshapes={"eyeLookOutRight": 0.68, "eyeLookInLeft": 0.62, "jawOpen": 0.02}),
+                face_expr=make_fx(emotions={"Neutral": 0.65, "Happiness": 0.05}),
+            ),
+        ),
+        (
+            "surprised_pikachu",
+            FrameSignals(
+                face=make_face(blendshapes={"jawOpen": 0.52, "browInnerUp": 0.62, "browOuterUpLeft": 0.55, "browOuterUpRight": 0.55}),
+                face_expr=make_fx(emotions={"Surprise": 0.82, "Fear": 0.10, "Neutral": 0.03, "Happiness": 0.01}, arousal=0.72, au_presence={1: 0.90, 2: 0.88}, au_intensity={5: 2.1, 25: 1.5, 26: 1.2}),
+            ),
+        ),
+        (
+            "speed_trying_not_to_laugh",
+            FrameSignals(
+                face=make_face(blendshapes={"eyeBlinkLeft": 0.78, "eyeBlinkRight": 0.72, "eyeSquintLeft": 0.65, "eyeSquintRight": 0.60, "mouthPucker": 0.52, "jawOpen": 0.0}),
+                eyes_closed_duration=0.45,
+                face_expr=make_fx(emotions={"Disgust": 0.45, "Happiness": 0.18, "Neutral": 0.08}, au_presence={6: 0.62, 7: 0.94, 12: 0.65, 24: 0.52}),
+            ),
+        ),
+        (
+            "megamind_no_bitches",
+            FrameSignals(
+                face=make_face(height=0.42, pitch_deg=-8.0, blendshapes={"browInnerUp": 0.45, "browOuterUpLeft": 0.40, "browOuterUpRight": 0.42, "jawOpen": 0.02}),
+                face_expr=make_fx(emotions={"Contempt": 0.35, "Neutral": 0.40}, au_presence={1: 0.72, 2: 0.68}),
+            ),
+        ),
+        (
+            "chill_guy",
+            FrameSignals(
+                face=make_face(blendshapes={"mouthSmileLeft": 0.34, "mouthSmileRight": 0.30, "jawOpen": 0.01}),
+                face_expr=make_fx(emotions={"Happiness": 0.55, "Contempt": 0.12, "Neutral": 0.22}, valence=0.42, arousal=0.12, au_presence={12: 0.74, 14: 0.52}, au_intensity={12: 1.1, 25: 0.05, 26: 0.02, 4: 0.1}),
+            ),
+        ),
     ]
 
     covered = set()
     for expected_id, sig in cases:
-        got_id, conf, reason, _ = classify_meme(sig, baseline=base)
+        got_id, conf, reason, _ = classify_meme(sig, baseline=base, face_expressions_enabled=True)
         assert got_id == expected_id, f"Expected {expected_id!r}, got {got_id!r} ({reason})"
         covered.add(got_id)
     assert covered == expected_ids
-    print("[PASS] All 15/15 pose/gesture/cup meme rules verified!")
+    print("[PASS] All 21/21 meme rules (15 pose/hand/cup + 6 EmotiEffLib+LibreFace AU face) verified!")
 
-    # Guard: ZERO pure face expressions should trigger ANY meme!
-    for desc, bs, yaw in [
-        ("wide open mouth / yawning", {"jawOpen": 0.90, "mouthFunnel": 0.70}, 0.0),
-        ("eyes closed + pursed lips", {"eyeBlinkLeft": 0.95, "eyeBlinkRight": 0.95, "mouthPucker": 0.80}, 0.0),
-        ("big smile", {"mouthSmileLeft": 0.90, "mouthSmileRight": 0.90}, 0.0),
-        ("raised single eyebrow", {"browOuterUpLeft": 0.95, "browOuterUpRight": 0.0}, 0.0),
-        ("sideways gaze & head turn", {"eyeLookOutLeft": 0.95, "eyeLookInRight": 0.95}, 42.0),
-    ]:
-        sig = FrameSignals(face=make_face(yaw_deg=yaw, blendshapes=bs), eyes_closed_duration=1.0)
-        got, _, _, _ = classify_meme(sig, baseline=base)
-        assert got is None, f"Pure face ({desc}) must NOT trigger meme, got {got}"
+    # Guard 1: Toggle face_expressions_enabled=False blocks all 6 face memes!
+    for expected_id, sig in cases[15:]:
+        got_off, _, _, _ = classify_meme(sig, baseline=base, face_expressions_enabled=False)
+        assert got_off is None, f"Face meme {expected_id} must be blocked when face_expressions_enabled=False"
 
-    # Guard: Cup on desk NOT held must NOT trigger Harold
+    # Guard 2: Active talking blocks all 6 face memes!
+    for expected_id, sig in cases[15:]:
+        sig.is_talking = True
+        got_talk, _, _, _ = classify_meme(sig, baseline=base, face_expressions_enabled=True)
+        sig.is_talking = False
+        assert got_talk is None, f"Face meme {expected_id} must be blocked when is_talking=True"
+
+    # Guard 3: SpeechMotionTracker detects active talking vs steady O-mouth
+    st = SpeechMotionTracker()
+    for i, jaw in enumerate([0.02, 0.28, 0.04, 0.32, 0.05, 0.29, 0.03]):
+        talking, _ = st.update(1.0 + i * 0.05, make_face(blendshapes={"jawOpen": jaw}))
+    assert talking is True, "Oscillating jaw must be flagged as talking"
+    st2 = SpeechMotionTracker()
+    for i in range(7):
+        talking_steady, _ = st2.update(2.0 + i * 0.05, make_face(blendshapes={"jawOpen": 0.48}))
+    assert talking_steady is False, "Steady open O-mouth must NOT be flagged as talking"
+
+    # Guard 4: Resting neutral face, laughing face, and desk cup do NOT trigger false positives!
+    neutral_sig = FrameSignals(face=make_face(blendshapes={"jawOpen": 0.02}), face_expr=make_fx(emotions={"Neutral": 0.92}))
+    assert classify_meme(neutral_sig, baseline=base)[0] is None
+    laugh_sig = FrameSignals(
+        face=make_face(blendshapes={"jawOpen": 0.55, "mouthSmileLeft": 0.85, "mouthSmileRight": 0.85, "browInnerUp": 0.35}),
+        face_expr=make_fx(emotions={"Happiness": 0.92, "Surprise": 0.02, "Neutral": 0.02}, valence=0.8, arousal=0.7, au_presence={6: 0.9, 12: 0.95}, au_intensity={25: 2.2}),
+    )
+    assert classify_meme(laugh_sig, baseline=base)[0] is None, "Laughing face must NOT trigger Pikachu or Chill Guy"
     desk_cup = FrameSignals(face=face, hands=[], cups=[CupBox(0.82, 0.78, 0.95, 0.96, score=0.88)], cup_is_held=False)
     assert classify_meme(desk_cup, baseline=base)[0] is None
-    print("[PASS] 0% pure-face & desk-cup false positives verified!")
+    print("[PASS] Anti-false-positive guards (Speech Gate, Face Toggle OFF, Neutral, Laugh, Desk Cup) verified!")
+
+    # Guard 5: Personal ML 512-dim LibreFace AU Embedding Few-Shot test
+    with tempfile.TemporaryDirectory() as tmp:
+        pm = PersonalMemeClassifier(profile_path=Path(tmp) / "p3.json")
+        rng = np.random.default_rng(42)
+        emb_neu = rng.normal(size=512).astype(np.float32)
+        emb_neu /= np.linalg.norm(emb_neu)
+        emb_rock = rng.normal(size=512).astype(np.float32)
+        emb_rock /= np.linalg.norm(emb_rock)
+
+        neu_frames = [
+            FrameSignals(face=make_face(blendshapes={"jawOpen": 0.02}), face_expr=make_fx(au_embedding=emb_neu))
+            for _ in range(10)
+        ]
+        rock_frames = [
+            FrameSignals(
+                face=make_face(blendshapes={"browOuterUpRight": 0.45, "browOuterUpLeft": 0.05}),
+                face_expr=make_fx(emotions={"Anger": 0.7, "Neutral": 0.1}, au_presence={1: 0.8, 4: 0.9}, au_embedding=emb_rock),
+            )
+            for _ in range(10)
+        ]
+        pm.set_baseline_from_frames(neu_frames)
+        pm.add_recorded_batch("the_rock_eyebrow", rock_frames)
+        p_id, p_sim, _ = pm.predict(rock_frames[0], face_expressions_enabled=True)
+        assert p_id == "the_rock_eyebrow", f"Personal 512-dim AU ML expected the_rock_eyebrow, got {p_id} ({p_sim})"
+        assert pm.predict(neu_frames[0], face_expressions_enabled=True)[0] is None
+        assert pm.predict(rock_frames[0], face_expressions_enabled=False)[0] is None
+        print(f"[PASS] Personal ML + 512-dim LibreFace AU Embedding verified ({p_id}, sim={p_sim:.2f})!")
 
 
 def run_web_studio_and_gui_tests():
-    # 1. Test Web Studio HTTP server routes
+    # 1. Test Web Studio HTTP server routes + toggles
     renderer = MemeRenderer(base_dir=BASE_DIR)
     ctrl_log = []
     srv = WebStreamServer("127.0.0.1", 0, lambda k, v: (ctrl_log.append((k, v)) or {"ok": True, "toast": "ok"}), base_dir=BASE_DIR, catalog=renderer.catalog)
     srv.start()
     port = srv._server.server_address[1]
-    srv.update_state({"active_meme_id": "absolute_cinema", "fps": 25.0})
+    srv.update_state({"active_meme_id": "the_rock_eyebrow", "fps": 25.0, "face_expressions": True})
     try:
         for route, must_contain in [
-            ("/", b"Meme Booth"),
+            ("/", b"btnFaceExpr"),
             ("/styles.css", b"--paper: #F4EFE2"),
-            ("/app.js", b"resSelect"),
-            ("/api/catalog", b"absolute_cinema"),
-            ("/api/state", b"absolute_cinema"),
-            ("/memes/absolute_cinema.jpg", b"\xff\xd8"),
+            ("/app.js", b"face_expr"),
+            ("/api/catalog", b"the_rock_eyebrow"),
+            ("/api/state", b"the_rock_eyebrow"),
+            ("/memes/the_rock_eyebrow.png", b"\x89PNG"),
         ]:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}{route}", timeout=5) as r:
                 body = r.read()
                 assert r.status == 200 and must_contain in body, f"Route {route} failed"
-        # POST /control (mode + custom camera resolution)
-        for k, v in [("mode", "overlay"), ("resolution", "1920x1080")]:
+        for k, v in [("mode", "overlay"), ("resolution", "1920x1080"), ("toggle", "face_expr")]:
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/control",
                 data=json.dumps({"key": k, "value": v}).encode("utf-8"),
@@ -201,51 +326,55 @@ def run_web_studio_and_gui_tests():
             )
             with urllib.request.urlopen(req, timeout=5) as r:
                 assert r.status == 200
-        assert ctrl_log == [("mode", "overlay"), ("resolution", "1920x1080")]
+        assert ctrl_log == [("mode", "overlay"), ("resolution", "1920x1080"), ("toggle", "face_expr")]
         from app import parse_resolution_str
+
         assert parse_resolution_str("1920x1080") == (1920, 1080)
         assert parse_resolution_str("1280×720") == (1280, 720)
         assert parse_resolution_str("99999x10") is None
-        print(f"[PASS] Web Studio HTTP server + resolution parser verified (all routes + POST /control OK on port {port})!")
+        print(f"[PASS] Web Studio HTTP server + face_expr toggle + resolution parser verified (port {port})!")
     finally:
         srv.stop()
 
-    # 2. Render Desktop Zine Photo Booth GUI verification frames + real-photo inference
+    # 2. Real-photo self-recognition tests (Pose + Cup + Dual ONNX Facial Expressions!)
     with tempfile.TemporaryDirectory() as tmp:
-        scratch_ui = Path(tmp) / "ui_zine"
+        scratch_ui = Path(tmp) / "ui_zine_v3"
         scratch_ui.mkdir(parents=True, exist_ok=True)
-        det = MemeDetector(models_dir=BASE_DIR / "models", profile_path=Path(tmp) / "p.json", cup_detect_every=1, video_mode=False)
+        det = MemeDetector(
+            models_dir=BASE_DIR / "models",
+            profile_path=Path(tmp) / "p.json",
+            cup_detect_every=1,
+            face_expr_every=1,
+            video_mode=False,
+            face_expressions_enabled=True,
+        )
+        assert det.face_expr_analyzer.has_emotion_model, "EmotiEffLib ONNX missing!"
+        assert det.face_expr_analyzer.has_au_model, "LibreFace AU ONNX missing!"
+
         for fname, expected in [
             ("absolute_cinema.jpg", "absolute_cinema"),
             ("shocked_black_guy.jpg", "shocked_black_guy"),
             ("roll_safe.jpg", "roll_safe"),
             ("hide_the_pain_harold.jpg", "hide_the_pain_harold"),
+            ("the_rock_eyebrow.png", "the_rock_eyebrow"),
+            ("speed_trying_not_to_laugh.jpg", "speed_trying_not_to_laugh"),
         ]:
             img = cv2.imread(str(BASE_DIR / "memes" / fname))
             det.reset_temporal_state()
-            sig = det.extract_signals(img, now=1.0, force_cup_check=True)
-            got, _, reason, _ = classify_meme(sig, baseline=det.personal.baseline)
+            sig = det.extract_signals(img, now=1.0, force_cup_check=True, force_face_expr_check=True)
+            got, _, reason, _ = classify_meme(sig, baseline=det.personal.baseline, face_expressions_enabled=True)
             assert got == expected, f"Real photo {fname}: expected {expected}, got {got} ({reason})"
-            print(f"  [REAL MATCH] {fname:26s} -> {got} ({reason})")
+            print(f"  [REAL MATCH] {fname:30s} -> {got} ({reason})")
 
-        # Render 3 Desktop Glassmorphism UI previews to inspect visually!
-        im_hd = cv2.resize(cv2.imread(str(BASE_DIR / "memes" / "absolute_cinema.jpg")), (1280, 720))
+        # Render Desktop Zine 21-meme UI previews
+        im_hd = cv2.resize(cv2.imread(str(BASE_DIR / "memes" / "the_rock_eyebrow.png")), (1280, 720))
         det.reset_temporal_state()
         for step in range(6):
             res = det.process_frame(im_hd, now=1.0 + step * 0.08)
-        cv2.imwrite(str(scratch_ui / "desktop_split_active.jpg"), renderer.render(im_hd, res, mode="split", debug=False, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
-        cv2.imwrite(str(scratch_ui / "desktop_guide_15.jpg"), renderer.render(im_hd, res, mode="split", show_guide=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
-        cv2.imwrite(str(scratch_ui / "desktop_pip_debug.jpg"), renderer.render(im_hd, res, mode="overlay", debug=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
-
-        # Idle state screenshot
-        idle_res = res
-        idle_res.active_meme_id = None
-        idle_res.raw_meme_id = None
-        idle_res.hold_progress = 0.0
-        idle_res.reason = "Đang chờ tạo dáng tay / cơ thể / cầm ly..."
-        cv2.imwrite(str(scratch_ui / "desktop_split_idle.jpg"), renderer.render(im_hd, idle_res, mode="split", debug=False, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        cv2.imwrite(str(scratch_ui / "desktop_rock_debug.jpg"), renderer.render(im_hd, res, mode="split", debug=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        cv2.imwrite(str(scratch_ui / "desktop_guide_21.jpg"), renderer.render(im_hd, res, mode="split", show_guide=True, calibrated=True), [cv2.IMWRITE_JPEG_QUALITY, 92])
         det.close()
-        print(f"[PASS] Rendered 4 Desktop Zine GUI screenshots -> {scratch_ui}")
+        print(f"[PASS] Rendered Desktop Zine V3 (21-meme guide + AU debug) screenshots -> {scratch_ui}")
 
 
 if __name__ == "__main__":
