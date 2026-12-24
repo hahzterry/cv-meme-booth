@@ -1,34 +1,42 @@
-# Meme Booth — Real-Time Computer Vision Automatic Meme Filter
+# Meme Booth — Real-Time Computer Vision Automatic Meme Filter (V3)
 
-Ứng dụng **Computer Vision** thời gian thực tự động nhận diện tư thế tay, cơ thể và vật thể đang cầm qua webcam để hiển thị meme tương ứng theo phong cách **Indie Zine / Instant Photo Booth**.
+Ứng dụng **Computer Vision** thời gian thực tự động nhận diện **21 meme** (15 tư thế tay, cơ thể & cầm ly + 6 biểu cảm khuôn mặt) qua webcam máy tính hoặc **camera điện thoại** theo phong cách **Indie Zine / Instant Photo Booth**, tối ưu chạy **30 FPS Full HD** hoàn toàn trên CPU.
 
-![Meme Booth Web Studio — Chế độ Chia đôi nhận diện tự động](docs/screenshots/web-booth.png)
+![Meme Booth Web Studio V3 — Chế độ Chia đôi nhận diện tự động](docs/screenshots/web-booth.png)
 
 ## Ảnh demo
 
-### Danh mục 15 tư thế (không kích nhầm khi nói chuyện)
-![Bảng 15 tư thế Meme Booth](docs/screenshots/pose-guide-15.jpg)
+### Danh mục 21 meme (15 tư thế tay/cơ thể/cầm ly + 6 biểu cảm mặt)
+![Bảng 21 meme Meme Booth V3](docs/screenshots/pose-guide-21.jpg)
 
-### Chế độ Góc màn hình (PiP) & Khung xương Debug (MediaPipe + YOLO11n)
-![Chế độ Góc màn hình và Khung xương Debug](docs/screenshots/pip-debug.jpg)
+### Bộ chọn nguồn Camera & 3 chế độ dùng Camera Điện Thoại
+![Bộ chọn nguồn Camera và cài đặt tự động USB Android theo distro Linux](docs/screenshots/camera-picker.png)
+
+### Chế độ Góc màn hình (PiP) & Khung xương Debug (MediaPipe + YOLO11n + EmotiEffLib + LibreFace AU)
+![Chế độ Góc màn hình và Khung xương Debug V3](docs/screenshots/pip-debug.jpg)
 
 ## Tính năng nổi bật
 
-- **15 meme chọn lọc có độ chính xác cao** (chỉ kích hoạt bằng cử chỉ tay, tay + điểm neo khuôn mặt, dáng cơ thể hoặc cầm ly — loại bỏ hoàn toàn các meme chỉ dựa vào biểu cảm mặt dễ báo nhầm khi nói chuyện):
-  - **2 tay & cơ thể:** Absolute Cinema, Shocked Black Guy, Trade Offer, Khaby Lame, 6-7 Kid, Disappointed Cricket Fan
-  - **1 tay & tay + mặt:** Thinking Monkey, Shushing Face, Roll Safe, Thumbs Up Cat, Peace Out, Success Kid, Leonardo DiCaprio Pointing, One Does Not Simply
-  - **Vật thể (YOLO11n ONNX):** Hide the Pain Harold (chỉ kích hoạt khi cầm ly/cốc nước trên tay, bỏ qua ly đặt trên bàn)
-- **Kiến trúc CV lai (Hybrid V2 Pro):**
-  - MediaPipe `GestureRecognizer` + `PoseLandmarker Full` + `FaceLandmarker` + `YOLO11n ONNX`
-  - **Personal Few-Shot Learning:** dạy máy học đúng dáng tay và góc camera của riêng bạn chỉ trong 2 giây + hiệu chuẩn trạng thái bình thường (`NEUTRAL`) để chống nhận diện nhầm.
+- **21 meme chọn lọc đa tín hiệu (chống báo nhầm bằng hình học 3D & khóa nói chuyện):**
+  - **2 tay, chuyển động & toàn thân:** Absolute Cinema, Shocked Black Guy, Trade Offer, Khaby Lame, **6-7 Kid** (bắt chuyển động 2 tay nhấp lên–xuống ngược pha kèm chống nhòe bằng Pose wrists), Disappointed Cricket Fan.
+  - **1 tay & tay + mặt (kiểm tra độ sâu 3D tách tay với mặt):** Thinking Monkey, Shushing Face, Roll Safe, Thumbs Up Cat, Peace Out, Success Kid, Leonardo DiCaprio Pointing, One Does Not Simply.
+  - **Vật thể (YOLO11n ONNX):** Hide the Pain Harold (chỉ kích hoạt khi **đang cầm ly/cốc nước**, bỏ qua ly đặt trên bàn).
+  - **6 biểu cảm khuôn mặt (có nút bật/tắt riêng `Biểu cảm mặt` / phím `F`):** The Rock Eyebrow Raise, Monkey Puppet (Side Eye), Surprised Pikachu, IShowSpeed (Nhịn Cười), Megamind Peeking, Just a Chill Guy — kết hợp **EmotiEffLib ONNX** (8 cảm xúc + Valence/Arousal), **LibreFace 2.0 FACS Action Units ONNX**, **Iris Gaze** và **Speech Motion Gate** (tự khóa meme mặt khi đang nói chuyện).
+- **Kiến trúc CV lai V3 chạy 30 FPS trên CPU (không cần GPU rời):**
+  - 8 model gọn nhẹ chạy thuần ONNXRuntime / MediaPipe: `FaceLandmarker`, `GestureRecognizer`, `PoseLandmarker Full`, `YOLO11n`, `EmotiEffLib` (`enet_b0_8_va_mtl.onnx`), và 3 nhánh `LibreFace AU` (`encoder` / `intensity` / `presence`).
+  - Tách luồng đọc camera (`AsyncCVWorker`), chạy nền không chặn cho YOLO & Face Expression, tự mở khóa 30 FPS cho webcam Linux V4L2 (`BUFFERSIZE=2`, `exposure_dynamic_framerate=0`) và luồng `/cam.mjpg` đẩy theo sự kiện.
+  - **Personal Few-Shot Learning (512-dim AU Embedding):** dạy máy học đúng dáng tay hoặc biểu cảm của riêng bạn chỉ trong 2 giây + hiệu chuẩn trạng thái bình thường (`Hiệu chuẩn 2s`).
+- **Bộ chọn nguồn Camera & 3 chế độ dùng Camera Điện Thoại:**
+  - **Webcam cục bộ:** tự động lọc đúng thiết bị thật (loại bỏ node metadata V4L2), đổi nguồn nóng & đổi độ phân giải trực tiếp (`360p` → `1080p Full HD` + nhập `Rộng × Cao` tùy chỉnh).
+  - **Cách A — Dán URL IP/RTSP:** hỗ trợ trực tiếp luồng `http://...` / `rtsp://...` từ IP Webcam, DroidCam, OBS.
+  - **Cách B — Quét QR mở trình duyệt ĐT (iPhone & Android, không cần cài app):** tự sinh chứng chỉ HTTPS cục bộ + mã QR ngay trong app (`https://<IP-LAN>:8766/phone`), có nút đổi cam trước/sau và chọn độ phân giải trên điện thoại.
+  - **Cách C — USB Android 12+ → Linux (`scrcpy` + `v4l2loopback`):** tự nhận diện distro Linux (**Arch / CachyOS / Manjaro / EndeavourOS**, **Ubuntu / Debian / Mint / Pop!_OS**, **Fedora / Nobara**, **RHEL / Rocky / AlmaLinux**, **openSUSE**, **Void**, **Alpine**) và hỗ trợ cài đặt gói + nạp cam ảo 1 chạm ngay trong giao diện web hoặc qua [`scripts/android_usb_cam.sh`](scripts/android_usb_cam.sh).
 - **Giao diện Zine Photo Booth đồng bộ Web & Desktop:**
-  - Ưu tiên mở **Web Booth** tự động trên trình duyệt (`http://127.0.0.1:8765`), hỗ trợ chế độ cửa sổ không viền (`--app`) và cửa sổ OpenCV Desktop (`--desktop`).
-  - Hỗ trợ **đổi độ phân giải camera trực tiếp** (preset `360p` đến `1080p Full HD` + nhập `Rộng × Cao` tùy chỉnh trên Web, hoặc phím `R` trên Desktop).
-  - 3 bố cục hiển thị: **Chia đôi**, **Góc màn hình (PiP)**, **Toàn màn hình**.
+  - Ưu tiên mở **Web Booth** (`http://127.0.0.1:8765`), hỗ trợ cửa sổ App không viền (`--app`) và cửa sổ OpenCV Desktop (`--desktop`), với 3 bố cục: **Chia đôi**, **Góc màn hình (PiP)**, **Toàn màn hình**.
 
 ## Khởi chạy nhanh (Windows / Linux / macOS)
 
-Các script khởi chạy sẽ **tự động cài đặt môi trường Python 3.12 (`.venv`), thư viện, 4 model AI và bộ 15 ảnh meme** ở lần chạy đầu tiên rồi tự mở giao diện Web trên trình duyệt:
+Các script khởi chạy sẽ **tự động cài đặt môi trường Python 3.12 (`.venv`), thư viện, đủ 8 model AI và bộ 21 ảnh meme** ở lần chạy đầu tiên rồi tự mở Web Booth trên trình duyệt:
 
 - **Windows:** double-click `run.bat` (hoặc chạy `run.bat` trong Terminal)
 - **macOS:** double-click `run.command` hoặc chạy `./run.sh`
@@ -37,14 +45,31 @@ Các script khởi chạy sẽ **tự động cài đặt môi trường Python 
 ### Các tùy chọn dòng lệnh
 
 ```bash
-python3 run.py                             # Mặc định: mở Web Booth trên trình duyệt
-python3 run.py --app                       # Mở cửa sổ App riêng không viền (Chrome/Edge)
-python3 run.py --desktop                   # Mở cửa sổ Desktop OpenCV
-python3 run.py --no-open                   # Chạy server Web không tự mở trình duyệt
-python3 run.py --width 1920 --height 1080  # Chỉ định độ phân giải webcam khởi đầu
-python3 run.py --debug                     # Hiện khung xương, cử chỉ ML và khung YOLO
-python3 run.py --setup-only                # Chỉ cài đặt dependencies, model & ảnh meme
+python3 run.py                                      # Mặc định: mở Web Booth trên trình duyệt
+python3 run.py --app                                # Mở cửa sổ App riêng không viền (Chrome/Edge)
+python3 run.py --desktop                            # Mở cửa sổ Desktop OpenCV
+python3 run.py --no-open                            # Chạy server Web không tự mở trình duyệt
+python3 run.py --width 1920 --height 1080           # Chỉ định độ phân giải webcam khởi đầu
+python3 run.py --camera 2                           # Chọn chỉ số webcam cục bộ khởi đầu
+python3 run.py --camera-url http://192.168.1.50:8080/video  # Mở trực tiếp luồng IP/RTSP
+python3 run.py --phone-port 8766                    # Đổi cổng HTTPS cho Camera ĐT (/phone)
+python3 run.py --no-face-memes                      # Chỉ dùng 15 meme tay/cơ thể/cầm ly
+python3 run.py --debug                              # Hiện khung xương, cử chỉ, cảm xúc, AU & khung YOLO
+python3 run.py --setup-only                         # Chỉ cài đặt dependencies, 8 model & 21 ảnh meme
 ```
+
+### Mẹo dùng Camera Điện Thoại
+
+- **Cách B (QR Web `/phone`):** Đảm bảo PC và điện thoại cùng mạng Wi-Fi (tạm tắt VPN/WARP nếu đang bật). Nếu máy bật firewall (như `ufw`), chỉ cần mở riêng cổng TCP `8766` cho mạng LAN:
+  ```bash
+  sudo ufw allow in from 192.168.1.0/24 to any port 8766 proto tcp
+  ```
+  Khi trình duyệt điện thoại báo chứng chỉ tự ký, chọn **Nâng cao → Tiếp tục** 1 lần rồi bấm **Bật & phát camera về PC**.
+- **Cách C (USB Android 12+ → Linux):** Bật **USB Debugging** trên điện thoại, cắm cáp USB, sau đó bấm nút **`Cài gói (...)`** / **`Bật USB Cam`** ngay trong menu **Nguồn Camera → URL & USB**, hoặc chạy độc lập:
+  ```bash
+  ./scripts/android_usb_cam.sh --install   # Tự nhận distro & cài scrcpy (>=2.2), adb, v4l2loopback
+  ./scripts/android_usb_cam.sh front 1280x720 10
+  ```
 
 ## Kiểm thử
 

@@ -142,23 +142,28 @@ class WebStreamServer:
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=FRAME")
                     self.end_headers()
                     last_seq = -1
+                    sent_count = 0
                     try:
+                        # Leading boundary; trailing `\r\n--FRAME\r\n` closes each MIME part cleanly.
+                        self.wfile.write(b"--FRAME\r\n")
                         while parent._running:
                             with parent._frame_cond:
                                 if parent._frame_seq == last_seq:
-                                    parent._frame_cond.wait(timeout=0.5)
+                                    parent._frame_cond.wait(timeout=0.15 if sent_count == 1 else 0.5)
                                 if not parent._running:
                                     break
-                                if parent._frame_seq == last_seq or parent._latest_cam_jpg is None:
+                                if parent._latest_cam_jpg is None:
+                                    continue
+                                if parent._frame_seq == last_seq and sent_count != 1:
                                     continue
                                 jpg = parent._latest_cam_jpg
                                 last_seq = parent._frame_seq
-                            self.wfile.write(b"--FRAME\r\n")
                             self.wfile.write(b"Content-Type: image/jpeg\r\n")
                             self.wfile.write(f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii"))
                             self.wfile.write(jpg)
-                            self.wfile.write(b"\r\n")
+                            self.wfile.write(b"\r\n--FRAME\r\n")
                             self.wfile.flush()
+                            sent_count += 1
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         return
                     return

@@ -244,13 +244,13 @@ def draw_debug_on_cam(frame_bgr: np.ndarray, result: DetectionResult) -> np.ndar
         lbl = f"HELD CUP {cup.score:.0%}" if held else f"desk cup {cup.score:.0%}"
         cv2.putText(out, lbl, (x1, max(22, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2, cv2.LINE_AA)
 
-    # Active meme gesture pill at bottom-left (covers all 21 memes: pose, 2-hand, 6-7, cup & 6 faces)
+    # Active hand meme gesture pill at bottom-right (clear of top-left telemetry & bottom-left Desktop bar)
     g_banner = summarize_debug_gesture_ascii(result)
     if g_banner:
         txt = f"GESTURE: {g_banner}"
-        (tw, th), baseline = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
-        bx1, by2 = 14, h - 14
-        bx2, by1 = min(w - 14, bx1 + tw + 18), max(14, by2 - th - 14)
+        (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
+        bx2, by2 = w - 18, h - 16
+        bx1, by1 = max(14, bx2 - tw - 18), max(14, by2 - th - 14)
         cv2.rectangle(out, (bx1 + 3, by1 + 3), (bx2 + 3, by2 + 3), (20, 20, 20), -1)
         cv2.rectangle(out, (bx1, by1), (bx2, by2), (21, 204, 250), -1)
         cv2.rectangle(out, (bx1, by1), (bx2, by2), (20, 20, 20), 2)
@@ -726,7 +726,7 @@ class MemeRenderer:
                 d.text((cx1 + 14, cy2 - 42), meme_info["name"], font=self.fonts.get(16, True), fill=(*COL_INK, 255))
 
             self._draw_stamp(
-                d, 20, self._full_h - 46, f"{status_toast or result.reason}  |  M Bố cục · R Độ phân giải · G 15 tư thế · D Khung xương · Q Thoát",
+                d, 20, self._full_h - 46, f"{status_toast or result.reason}  |  M Bố cục · C Camera · F Mặt · R Phân giải · G {len(self.catalog)} meme · D Debug · Q Thoát",
                 fg_rgb=COL_INK, bg_rgb=COL_SHEET, shadow_offset=3, size=12, bold=True
             )
             if debug:

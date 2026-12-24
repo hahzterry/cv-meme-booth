@@ -24,6 +24,7 @@ memes_catalog.json
 
 # Personal calibration / few-shot pose data, local HTTPS certs & user snapshots
 personal_profile.json
+*_profile.json
 snapshots/
 certs/
 
