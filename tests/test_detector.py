@@ -17,8 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 from meme_filter.detector import (  # noqa: E402
-    MEME_GESTURE_ASCII,
-    MEME_GESTURE_LABELS,
+    HAND_MEME_GESTURE_LABELS,
     CupBox,
     DetectionResult,
     FaceFeatures,
@@ -242,17 +241,22 @@ def run_unit_tests():
     for expected_id, sig in cases:
         got_id, conf, reason, cands = classify_meme(sig, baseline=base, face_expressions_enabled=True)
         assert got_id == expected_id, f"Expected {expected_id!r}, got {got_id!r} ({reason})"
-        assert expected_id in MEME_GESTURE_LABELS and expected_id in MEME_GESTURE_ASCII
         dbg_res = DetectionResult(active_meme_id=got_id, raw_meme_id=got_id, confidence=conf, reason=reason, signals=sig, candidates=cands)
         dbg_txt, dbg_act = summarize_debug_gestures(dbg_res)
-        assert dbg_act and MEME_GESTURE_LABELS[expected_id] in dbg_txt, f"Debug gesture missing for {expected_id}: {dbg_txt!r}"
-        assert MEME_GESTURE_ASCII[expected_id] in summarize_debug_gesture_ascii(dbg_res)
+        if expected_id in HAND_MEME_GESTURE_LABELS:
+            assert dbg_act and HAND_MEME_GESTURE_LABELS[expected_id] in dbg_txt, f"Hand debug gesture missing for {expected_id}: {dbg_txt!r}"
+            assert HAND_MEME_GESTURE_LABELS[expected_id] in summarize_debug_gesture_ascii(dbg_res)
+        else:
+            # Face-only memes stay in Emotion/AU chips, NOT hand Gesture chip
+            assert not dbg_act and dbg_txt == "—", f"Face meme {expected_id} should not clutter hand Gesture chip: {dbg_txt!r}"
         covered.add(got_id)
     assert covered == expected_ids
+    assert len(HAND_MEME_GESTURE_LABELS) == 15
     assert describe_hand_gesture(make_hand(is_ok_pinch=True)) == "OK_Pinch"
+    assert describe_hand_gesture(make_hand(is_peace_sign=True)) == "Victory"
     assert describe_hand_gesture(make_hand(is_index_only=True, index_pointing_up=False)) == "Pointing"
     assert describe_hand_gesture(make_hand()) == "Cupped_Hand"
-    print("[PASS] All 21/21 meme rules & unified debug gesture labels (pose/hand/cup + 6 face) verified!")
+    print("[PASS] All 21/21 meme rules & 15 English Open_Palm-style hand debug gestures verified!")
 
     # Guard 1: Toggle face_expressions_enabled=False blocks all 6 face memes!
     for expected_id, sig in cases[15:]:

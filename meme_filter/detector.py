@@ -164,63 +164,33 @@ class DetectionResult:
     source: str = "auto"  # "auto" or "personal"
 
 
-# Unified debug gesture names covering all 21 memes (Vietnamese for Web/Desktop HUD, ASCII for OpenCV frame)
-MEME_GESTURE_LABELS: dict[str, str] = {
-    "absolute_cinema": "Giơ 2 tay cao (Cinema)",
-    "shocked_black_guy": "Ôm 2 bên đầu",
-    "thinking_monkey": "Ngón trỏ chạm cằm/miệng",
-    "shushing": "Suỵt (ngón trỏ giữa môi)",
-    "roll_safe": "Chạm thái dương",
-    "thumbs_up_cat": "Giơ ngón cái (Thumb Up)",
-    "peace_out": "Chữ V (Peace)",
-    "success_kid": "Nắm đấm (Fist)",
-    "leo_pointing": "Chỉ ngón trỏ (Pointing)",
-    "one_does_not_simply": "Chụm vòng OK (Pinch)",
-    "trade_offer": "Chắp 2 bàn tay",
-    "khaby_lame": "Xòe 2 tay thấp",
-    "six_seven_kid": "Nhấp 2 tay 6-7",
-    "disappointed_fan": "Chống 2 tay hông",
-    "hide_the_pain_harold": "Đang cầm ly",
-    "the_rock_eyebrow": "Nhướn 1 bên mày",
-    "monkey_puppet": "Liếc mắt sang bên",
-    "surprised_pikachu": "Há miệng chữ O",
-    "speed_trying_not_to_laugh": "Nheo mắt bậm môi",
-    "megamind_no_bitches": "Ghé sát cam nhướn mày",
-    "chill_guy": "Cười mỉm khép môi",
-}
-
-MEME_GESTURE_ASCII: dict[str, str] = {
-    "absolute_cinema": "Absolute Cinema (2 Hands Up)",
-    "shocked_black_guy": "Hands On Head (Shocked)",
-    "thinking_monkey": "Index Near Mouth/Chin",
-    "shushing": "Shush Finger On Lips",
-    "roll_safe": "Index At Temple (Roll Safe)",
-    "thumbs_up_cat": "Thumbs Up",
-    "peace_out": "Peace Sign (V)",
-    "success_kid": "Closed Fist",
-    "leo_pointing": "Pointing Forward",
-    "one_does_not_simply": "OK Pinch",
-    "trade_offer": "Hands Clasped (Trade Offer)",
-    "khaby_lame": "Both Palms Low (Khaby)",
-    "six_seven_kid": "6-7 Alternating Hands",
-    "disappointed_fan": "Hands On Hips",
-    "hide_the_pain_harold": "Holding Cup",
-    "the_rock_eyebrow": "Asymmetric Eyebrow (Rock)",
-    "monkey_puppet": "Side-Eye Gaze",
-    "surprised_pikachu": "Surprised O-Mouth",
-    "speed_trying_not_to_laugh": "Squint + Suppressed Laugh",
-    "megamind_no_bitches": "Close Peek + Brow Raise",
-    "chill_guy": "Closed-Lip Smirk (Chill)",
+# Concise English gesture labels (Open_Palm style) for hand/arm/cup memes only
+HAND_MEME_GESTURE_LABELS: dict[str, str] = {
+    "absolute_cinema": "Hands_Up",
+    "shocked_black_guy": "Hands_On_Head",
+    "thinking_monkey": "Finger_On_Chin",
+    "shushing": "Shush_Finger",
+    "roll_safe": "Finger_At_Temple",
+    "thumbs_up_cat": "Thumb_Up",
+    "peace_out": "Victory",
+    "success_kid": "Closed_Fist",
+    "leo_pointing": "Pointing",
+    "one_does_not_simply": "OK_Pinch",
+    "trade_offer": "Hands_Clasped",
+    "khaby_lame": "Palms_Low",
+    "six_seven_kid": "Six_Seven",
+    "disappointed_fan": "Hands_On_Hips",
+    "hide_the_pain_harold": "Holding_Cup",
 }
 
 
 def describe_hand_gesture(hand: HandFeatures) -> str:
-    """Return a crisp fused geometric + ML label for one detected hand (never blank 'None' for meme poses)."""
+    """Return a concise Open_Palm-style fused geometric + ML label for one detected hand."""
     if hand.is_ok_pinch:
         return "OK_Pinch"
     if hand.is_peace_sign:
         sc = hand.ml_gesture_scores.get("Victory", 0.0)
-        return f"Peace_V {sc:.0%}" if sc >= 0.45 else "Peace_V"
+        return f"Victory {sc:.0%}" if sc >= 0.45 else "Victory"
     if hand.is_thumbs_up:
         sc = hand.ml_gesture_scores.get("Thumb_Up", 0.0)
         return f"Thumb_Up {sc:.0%}" if sc >= 0.45 else "Thumb_Up"
@@ -241,62 +211,53 @@ def describe_hand_gesture(hand: HandFeatures) -> str:
 
 
 def summarize_debug_gestures(result: DetectionResult) -> tuple[str, bool]:
-    """Summarize ALL recognized meme gestures (21 memes: hand, 2-hand, 6-7 motion, pose, cup, 6 faces)
-    plus fused hand shapes for Debug telemetry. Returns (display_text, has_meme_gesture).
+    """Summarize active hand/arm meme gestures in Open_Palm style for Debug telemetry.
+    Returns (display_text, has_meme_gesture). Face-only expressions stay in Emotion/AU chips.
     """
     sig = result.signals
     matched_parts: list[str] = []
     seen_ids: set[str] = set()
 
-    # 1. All matched meme candidates on the current frame (works across all 21 memes & Personal ML)
+    # 1. Matched hand/arm/cup meme candidates on the current frame
     for mid, conf, _ in result.candidates[:2]:
-        if mid in seen_ids:
+        if mid in seen_ids or mid not in HAND_MEME_GESTURE_LABELS:
             continue
         seen_ids.add(mid)
-        lbl = MEME_GESTURE_LABELS.get(mid, mid)
-        matched_parts.append(f"{lbl} {conf:.0%}")
+        matched_parts.append(f"{HAND_MEME_GESTURE_LABELS[mid]} {conf:.0%}")
 
-    # 2. Fallback to raw/active meme if candidates list was empty (e.g. during exit grace)
+    # 2. Fallback to raw/active hand meme if candidates list was empty (e.g. during exit grace)
     for mid in (result.raw_meme_id, result.active_meme_id):
-        if mid and mid not in seen_ids:
+        if mid and mid not in seen_ids and mid in HAND_MEME_GESTURE_LABELS:
             seen_ids.add(mid)
-            lbl = MEME_GESTURE_LABELS.get(mid, mid)
             conf = result.confidence
+            lbl = HAND_MEME_GESTURE_LABELS[mid]
             matched_parts.append(f"{lbl} {conf:.0%}" if conf > 0 else lbl)
             break
 
-    # 3. Live 6-7 seesaw ramp-up feedback before full trigger
+    # 3. Live Six_Seven ramp-up indicator while pumping hands
     if "six_seven_kid" not in seen_ids and sig.six_seven_score >= 0.35:
-        matched_parts.append(f"Nhấp 2 tay 6-7 {sig.six_seven_score:.0%}")
+        matched_parts.append(f"Six_Seven {sig.six_seven_score:.0%}")
 
     if matched_parts:
-        return " · ".join(matched_parts), True
+        return ", ".join(matched_parts), True
 
-    # 4. When no full meme gesture matched yet, show fused geometric+ML hand shapes & context cues
-    fallback_parts: list[str] = [describe_hand_gesture(h) for h in sig.hands]
-    if not fallback_parts:
-        if sig.cup_is_held:
-            fallback_parts.append(MEME_GESTURE_LABELS["hide_the_pain_harold"])
-        elif sig.is_talking:
-            fallback_parts.append("Đang nói chuyện")
-        elif sig.cups:
-            fallback_parts.append("Ly trên bàn")
-
-    return (", ".join(fallback_parts) if fallback_parts else "—"), False
+    # 4. Raw per-hand fused shapes when no full hand meme has matched yet
+    hand_parts: list[str] = [describe_hand_gesture(h) for h in sig.hands]
+    return (", ".join(hand_parts) if hand_parts else "—"), False
 
 
 def summarize_debug_gesture_ascii(result: DetectionResult) -> str:
-    """Compact ASCII gesture banner for OpenCV `cv2.putText` overlay on the webcam frame."""
+    """Compact Open_Palm-style gesture badge for OpenCV frame overlay (hand/arm/cup memes only)."""
     sig = result.signals
     top_id = result.raw_meme_id or result.active_meme_id
-    if top_id:
-        lbl = MEME_GESTURE_ASCII.get(top_id, top_id)
+    if top_id and top_id in HAND_MEME_GESTURE_LABELS:
+        lbl = HAND_MEME_GESTURE_LABELS[top_id]
         conf = result.confidence
         if result.candidates and result.candidates[0][0] == top_id:
             conf = result.candidates[0][1]
-        return f"{lbl} ({conf:.0%})" if conf > 0 else lbl
+        return f"{lbl} {conf:.0%}" if conf > 0 else lbl
     if sig.six_seven_score >= 0.35:
-        return f"6-7 Motion ({sig.six_seven_score:.0%})"
+        return f"Six_Seven {sig.six_seven_score:.0%}"
     return ""
 
 
